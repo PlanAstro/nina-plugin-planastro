@@ -105,6 +105,22 @@ namespace PlanAstro.NINA {
             await EnsureOk(res);
         }
 
+        /// <summary>N.I.N.A. Live: sends the current status. Returns how many seconds PlanAstro wants until the next report.</summary>
+        public async Task<int> PostLive(System.Collections.Generic.Dictionary<string, object> status, CancellationToken ct) {
+            using var req = Request(HttpMethod.Post, "api/nina/live");
+            req.Content = JsonContent.Create(status, options: LiveReporter.Json);
+            using var res = await http.SendAsync(req, ct);
+            if (res.StatusCode == HttpStatusCode.Unauthorized || res.StatusCode == HttpStatusCode.Forbidden)
+                throw new NotPairedException();
+            if (res.StatusCode == HttpStatusCode.NotFound) return 300; // this PlanAstro build has no N.I.N.A. Live yet
+            await EnsureOk(res);
+            try {
+                using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+                if (doc.RootElement.TryGetProperty("nextSeconds", out var n) && n.TryGetInt32(out var s)) return s;
+            } catch { }
+            return 60;
+        }
+
         private static async Task EnsureOk(HttpResponseMessage res) {
             if (res.IsSuccessStatusCode) return;
             var text = "";

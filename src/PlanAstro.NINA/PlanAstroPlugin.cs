@@ -1,9 +1,11 @@
 using NINA.Astrometry;
 using NINA.Core.Enum;
 using NINA.Core.Utility.Notification;
+using NINA.Equipment.Interfaces.Mediator;
 using NINA.Plugin;
 using NINA.Plugin.Interfaces;
 using NINA.Profile.Interfaces;
+using NINA.Sequencer.Interfaces.Mediator;
 using NINA.WPF.Base.Interfaces.Mediator;
 using NINA.WPF.Base.Interfaces.ViewModel;
 using System;
@@ -32,11 +34,14 @@ namespace PlanAstro.NINA {
         private readonly IApplicationMediator application;
         private readonly PluginSettings settings;
         private readonly PlanAstroClient client;
+        private readonly LiveReporter live;
         private readonly CancellationTokenSource stop = new();
         private string token;
 
         [ImportingConstructor]
-        public PlanAstroPlugin(IProfileService profileService, IFramingAssistantVM framing, IApplicationMediator application) {
+        public PlanAstroPlugin(IProfileService profileService, IFramingAssistantVM framing, IApplicationMediator application,
+            ICameraMediator camera, IGuiderMediator guider, ITelescopeMediator telescope, IFilterWheelMediator filterWheel,
+            IFocuserMediator focuser, ISafetyMonitorMediator safety, IImageSaveMediator imageSave, ISequenceMediator sequence) {
             this.profileService = profileService;
             this.framing = framing;
             this.application = application;
@@ -55,10 +60,14 @@ namespace PlanAstro.NINA {
 
             Status = IsPaired ? $"Connected to {settings.Account}" : "Not connected";
             _ = Task.Run(() => PollLoop(stop.Token));
+
+            live = new LiveReporter(client, () => settings.ShareLiveStatus, camera, guider, telescope, filterWheel, focuser, safety, imageSave, sequence);
+            _ = Task.Run(() => live.Loop(() => IsPaired, stop.Token));
         }
 
         public override Task Teardown() {
             stop.Cancel();
+            live?.Detach();
             return base.Teardown();
         }
 
@@ -91,6 +100,12 @@ namespace PlanAstro.NINA {
         public bool UsePlanAstroRig {
             get => settings.UsePlanAstroRig;
             set { settings.UsePlanAstroRig = value; SettingsStore.Save(settings); Raise(); }
+        }
+
+        /// <summary>N.I.N.A. Live: show this session in PlanAstro.</summary>
+        public bool ShareLiveStatus {
+            get => settings.ShareLiveStatus;
+            set { settings.ShareLiveStatus = value; SettingsStore.Save(settings); Raise(); }
         }
 
         public bool OpenNewArrivals {

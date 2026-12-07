@@ -12,8 +12,8 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCopyright("Copyright © 2026 PlanAstro")]
 
 // Major.Minor.Patch.Build
-[assembly: AssemblyVersion("1.0.0.1")]
-[assembly: AssemblyFileVersion("1.0.0.1")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 [assembly: AssemblyMetadata("MinimumApplicationVersion", "3.1.2.9001")]
 [assembly: AssemblyMetadata("License", "MIT")]
@@ -30,7 +30,8 @@ using System.Runtime.InteropServices;
 * Pair once with a 6-character code from PlanAstro (Menu > Connect NINA).
 * Sent targets appear in the PlanAstro inbox on this plugin's page, with coordinates, rotation, mosaic and rig.
 * Open any target in the Framing Assistant with one click, or let the plugin open new arrivals automatically.
+* N.I.N.A. Live: watch the running session in PlanAstro (Menu > N.I.N.A. Live): the latest frame, exposure countdown, equipment status and where you are in the Simple or Advanced Sequencer. Read-only; turn it off on this page.
 
-The plugin only makes outgoing HTTPS requests to planastro.com. It opens no ports and stores its device token encrypted for your Windows user.")]
+The plugin only makes outgoing HTTPS requests to planastro.com. Light frames never leave this PC; N.I.N.A. Live sends status and a small display copy of the latest frame. It opens no ports and stores its device token encrypted for your Windows user.")]
 
 [assembly: ComVisible(false)]

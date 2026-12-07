@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0.0 (test build)
+
+- N.I.N.A. Live: PlanAstro (Menu > N.I.N.A. Live) shows the session running on this PC: the latest frame as a small auto-stretched picture, the exposure countdown, guiding, camera, mount, filter, focuser and safety status, and where you are in the Simple or Advanced Sequencer.
+- Read-only: the plugin never changes equipment or the sequence. Light frames never leave this PC; only status and a small display copy of the latest frame (under 300 KB) are sent.
+- Reports every 5 s while a sequence runs and about once a minute otherwise. Turn it off with "Show this session in PlanAstro" on the plugin page.
+
 ## 1.0.0.1 (2026-11-19)
 
 - Renamed the plugin from "PlanAstro for NINA" to "PlanAstro". Same plugin and identifier; your pairing and settings carry over.
