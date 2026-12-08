@@ -1,3 +1,4 @@
+using NINA.Equipment.Equipment.MyCamera;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.Sequencer.Interfaces.Mediator;
 using NINA.WPF.Base.Interfaces.Mediator;
@@ -53,6 +54,7 @@ namespace PlanAstro.NINA {
         private string exposureKey;             // which exposure step + frame we last saw running
         private DateTime exposureStartedUtc;
         private int nodeCount;
+        private readonly CameraWatch camWatch = new();
 
         public LiveReporter(PlanAstroClient client, Func<bool> enabled, ICameraMediator camera, IGuiderMediator guider,
             ITelescopeMediator telescope, IFilterWheelMediator filterWheel, IFocuserMediator focuser,
@@ -68,6 +70,9 @@ namespace PlanAstro.NINA {
             this.imageSave = imageSave;
             this.sequence = sequence;
             try { if (imageSave != null) imageSave.ImageSaved += OnImageSaved; } catch (Exception ex) { Log.Error("Live: could not watch saved images", ex); }
+            // The camera says when each exposure starts and ends, whatever runs it (Smart Exposure,
+            // Target Scheduler, other plugins), so the countdown doesn't depend on the sequence tree.
+            try { camera?.RegisterConsumer(camWatch); } catch (Exception ex) { Log.Error("Live: could not watch the camera", ex); }
             try {
                 if (sequence != null) {
                     sequence.SequenceStarting += (_, _) => { AddLog("Sequence started"); return Task.CompletedTask; };
@@ -78,6 +83,7 @@ namespace PlanAstro.NINA {
 
         public void Detach() {
             try { if (imageSave != null) imageSave.ImageSaved -= OnImageSaved; } catch { }
+            try { camera?.RemoveConsumer(camWatch); } catch { }
         }
 
         /// <summary>Runs until cancelled. Waits for the next report time PlanAstro asks for.</summary>
@@ -182,6 +188,17 @@ namespace PlanAstro.NINA {
                 var s = safety?.GetInfo();
                 if (s != null) status["safety"] = new Dictionary<string, object> { ["connected"] = s.Connected, ["safe"] = s.IsSafe };
             });
+            // Exposure timing from the camera: exact start and length of the exposure in progress.
+            var (camExposing, camStartUtc, camSeconds) = camWatch.Read();
+            if (camExposing && camSeconds > 0) {
+                var ex = status.TryGetValue("exposure", out var e0) && e0 is Dictionary<string, object> ed ? ed : new Dictionary<string, object>();
+                ex["startedAt"] = Iso(camStartUtc);
+                ex["seconds"] = camSeconds;
+                if (!ex.TryGetValue("filter", out var ef) || ef == null)
+                    ex["filter"] = status.TryGetValue("filter", out var fw) && fw is Dictionary<string, object> fd ? fd.GetValueOrDefault("name") : null;
+                status["exposure"] = ex;
+                if (!status.TryGetValue("activity", out var act) || act as string is null or "Running") status["activity"] = "Exposing";
+            }
             lock (gate) {
                 if (lastImage != null) status["lastImage"] = lastImage;
                 status["log"] = log.ToList();
@@ -479,6 +496,35 @@ namespace PlanAstro.NINA {
         private static string Trim(string s, int max) => string.IsNullOrEmpty(s) ? s : (s.Length > max ? s.Substring(0, max) : s);
         private static string Iso(DateTime utc) => utc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         private static void Try(Action a) { try { a(); } catch (Exception ex) { Log.Error("Live: device read failed", ex); } }
+
+        /// <summary>Follows the camera's own exposure state (pushed by N.I.N.A. as it changes).</summary>
+        private sealed class CameraWatch : ICameraConsumer {
+            private readonly object sync = new();
+            private bool exposing;
+            private DateTime endLocal;
+            private DateTime startUtc;
+            private double seconds;
+
+            public void UpdateDeviceInfo(CameraInfo info) {
+                if (info == null) return;
+                lock (sync) {
+                    var end = info.ExposureEndTime;
+                    if (info.IsExposing && (!exposing || end != endLocal)) {
+                        // A new exposure: N.I.N.A. sets the end time to start + exposure length.
+                        startUtc = DateTime.UtcNow;
+                        var left = Math.Max(0, (end - DateTime.Now).TotalSeconds);
+                        // Seen right after it starts this is the full length (e.g. 299.97 -> 300).
+                        seconds = Math.Abs(left - Math.Round(left)) < 0.3 ? Math.Round(left) : Math.Round(left, 1);
+                        endLocal = end;
+                    }
+                    exposing = info.IsExposing;
+                }
+            }
+
+            public (bool exposing, DateTime startUtc, double seconds) Read() { lock (sync) return (exposing, startUtc, seconds); }
+
+            public void Dispose() { }
+        }
 
         internal static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     }
