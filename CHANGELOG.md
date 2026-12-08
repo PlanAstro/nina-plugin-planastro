@@ -1,11 +1,10 @@
 # Changelog
 
 ## 1.1.0.0 (test build)
-- Reports every 5 seconds, with the latest picture, only while N.I.N.A. Live is open in PlanAstro; once a minute and no pictures otherwise. The sequence is sent only when it changes.
 
 - N.I.N.A. Live: PlanAstro (Menu > N.I.N.A. Live) shows the session running on this PC: the latest frame as a small auto-stretched picture, the exposure countdown, guiding, camera, mount, filter, focuser and safety status, and where you are in the Simple or Advanced Sequencer.
 - Read-only: the plugin never changes equipment or the sequence. Light frames never leave this PC; only status and a small display copy of the latest frame (under 300 KB) are sent.
-- Reports every 5 s while a sequence runs and about once a minute otherwise. Turn it off with "Show this session in PlanAstro" on the plugin page.
+- Reports every 5 s, with the latest picture, only while N.I.N.A. Live is open in PlanAstro; otherwise one small report a minute and no pictures. The sequence is sent only when it changes. Turn it off with "Show this session in PlanAstro" on the plugin page.
 
 ## 1.0.0.1 (2026-11-19)
 
