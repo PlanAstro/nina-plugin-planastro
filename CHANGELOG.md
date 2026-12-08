@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0.0 (test build)
+## 1.1.0.0 (2026-12-08)
 
 - N.I.N.A. Live: PlanAstro (the N.I.N.A. Live button on the sky chart) shows the session running on this PC: the latest frame as a small auto-stretched picture you can pinch to zoom, the exposure countdown, guiding, camera, mount, filter, focuser and safety status, and where you are in the Simple or Advanced Sequencer.
 - The exposure countdown comes from the camera itself, so it works with Smart Exposure, Target Scheduler and other plugins that take the frames.
