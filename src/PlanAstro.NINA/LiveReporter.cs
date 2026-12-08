@@ -21,7 +21,7 @@ namespace PlanAstro.NINA {
     /// (Menu → N.I.N.A. Live). Read-only: it never changes equipment or the sequence.
     /// Light frames never leave this PC. The only picture is a small JPEG of the latest saved frame, made from the
     /// image N.I.N.A. already rendered for display, and replaced by the next one.
-    /// Sends every 5 s while a sequence runs and about once a minute otherwise (PlanAstro says when to report next).
+    /// Sends every 5 s while the owner has N.I.N.A. Live open in PlanAstro and once a minute otherwise; pictures only while it is open.
     /// Sequencer types are read by name through reflection so a NINA update that moves a class doesn't break the plugin.
     /// </summary>
     internal sealed class LiveReporter {
@@ -40,7 +40,10 @@ namespace PlanAstro.NINA {
         private readonly Func<bool> enabled;
 
         private readonly object gate = new();
-        private string pendingPreview;          // base64 JPEG waiting to be sent
+        private string pendingPreview;          // base64 JPEG of the latest frame, waiting to be sent (newer frames replace it)
+        // PlanAstro says whether someone has N.I.N.A. Live open. Pictures are uploaded only then,
+        // and reports come every 5 s only then (once a minute otherwise), to keep backend use low.
+        private volatile bool watched;
         // The sequence tree is most of a report but changes only when a step or frame finishes,
         // so it is sent only when it changed (and every 10 minutes as a refresh).
         private string sentSequence;
@@ -90,12 +93,16 @@ namespace PlanAstro.NINA {
                             seqJson = JsonSerializer.Serialize(seq, Json);
                             if (seqJson == sentSequence && DateTime.UtcNow - sentSequenceAt < TimeSpan.FromMinutes(10)) body.Remove("sequence");
                         }
-                        var next = await client.PostLive(body, ct);
+                        var (next, isWatched) = await client.PostLive(body, ct);
                         if (next < 0) {            // PlanAstro didn't store it (N.I.N.A. Live not available for this account)
                             sentSequence = null;
                             wait = 300;
                         } else {
-                            lock (gate) { if (body.ContainsKey("preview")) pendingPreview = null; }
+                            watched = isWatched;
+                            lock (gate) {
+                                // Clear only the picture that was sent; a newer frame saved meanwhile stays queued.
+                                if (body.TryGetValue("preview", out var pv) && pv is Dictionary<string, object> pd && ReferenceEquals(pd["jpeg"], pendingPreview)) pendingPreview = null;
+                            }
                             if (body.ContainsKey("sequence")) { sentSequence = seqJson; sentSequenceAt = DateTime.UtcNow; }
                             wait = Math.Clamp(next, 5, 300);
                         }
@@ -105,13 +112,8 @@ namespace PlanAstro.NINA {
                 } else {
                     wait = 60;
                 }
-                // A running sequence reports quickly even when PlanAstro last asked for a minute.
-                var waited = 0;
-                while (waited < wait && !ct.IsCancellationRequested) {
-                    try { await Task.Delay(TimeSpan.FromSeconds(1), ct); } catch (OperationCanceledException) { return; }
-                    waited++;
-                    if (wait > 5 && waited >= 5 && IsRunning()) break;
-                }
+                // PlanAstro decides the pace: every 5 s while N.I.N.A. Live is open, once a minute otherwise.
+                try { await Task.Delay(TimeSpan.FromSeconds(wait), ct); } catch (OperationCanceledException) { return; }
             }
         }
 
@@ -183,7 +185,7 @@ namespace PlanAstro.NINA {
             lock (gate) {
                 if (lastImage != null) status["lastImage"] = lastImage;
                 status["log"] = log.ToList();
-                if (pendingPreview != null) status["preview"] = new Dictionary<string, object> { ["jpeg"] = pendingPreview, ["at"] = lastImage?["at"] ?? Iso(DateTime.UtcNow) };
+                if (watched && pendingPreview != null) status["preview"] = new Dictionary<string, object> { ["jpeg"] = pendingPreview, ["at"] = lastImage?["at"] ?? Iso(DateTime.UtcNow) };
             }
             return status;
         }
