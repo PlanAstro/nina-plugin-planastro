@@ -41,6 +41,10 @@ namespace PlanAstro.NINA {
 
         private readonly object gate = new();
         private string pendingPreview;          // base64 JPEG waiting to be sent
+        // The sequence tree is most of a report but changes only when a step or frame finishes,
+        // so it is sent only when it changed (and every 10 minutes as a refresh).
+        private string sentSequence;
+        private DateTime sentSequenceAt = DateTime.MinValue;
         private Dictionary<string, object> lastImage;
         private readonly List<Dictionary<string, object>> log = new();
         private string exposureKey;             // which exposure step + frame we last saw running
@@ -81,9 +85,20 @@ namespace PlanAstro.NINA {
                 if (paired() && enabled()) {
                     try {
                         var body = Build();
+                        string seqJson = null;
+                        if (body.TryGetValue("sequence", out var seq)) {
+                            seqJson = JsonSerializer.Serialize(seq, Json);
+                            if (seqJson == sentSequence && DateTime.UtcNow - sentSequenceAt < TimeSpan.FromMinutes(10)) body.Remove("sequence");
+                        }
                         var next = await client.PostLive(body, ct);
-                        lock (gate) { if (body.ContainsKey("preview")) pendingPreview = null; }
-                        wait = Math.Clamp(next, 5, 300);
+                        if (next < 0) {            // PlanAstro didn't store it (N.I.N.A. Live not available for this account)
+                            sentSequence = null;
+                            wait = 300;
+                        } else {
+                            lock (gate) { if (body.ContainsKey("preview")) pendingPreview = null; }
+                            if (body.ContainsKey("sequence")) { sentSequence = seqJson; sentSequenceAt = DateTime.UtcNow; }
+                            wait = Math.Clamp(next, 5, 300);
+                        }
                     } catch (OperationCanceledException) { return;
                     } catch (NotPairedException) { wait = 120;
                     } catch (Exception ex) { Log.Error("Live status not sent", ex); wait = 60; }
@@ -123,7 +138,8 @@ namespace PlanAstro.NINA {
             }
             var target = RunningTarget(tree);
             if (target != null) status["target"] = target;
-            if (tree != null) status["sequence"] = new Dictionary<string, object> { ["mode"] = mode, ["name"] = name, ["tree"] = tree };
+            // null clears the sequence in PlanAstro when none is loaded any more.
+            status["sequence"] = tree != null ? new Dictionary<string, object> { ["mode"] = mode, ["name"] = name, ["tree"] = tree } : null;
 
             Try(() => {
                 var c = camera?.GetInfo();

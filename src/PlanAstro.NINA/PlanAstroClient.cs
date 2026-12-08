@@ -112,7 +112,7 @@ namespace PlanAstro.NINA {
             using var res = await http.SendAsync(req, ct);
             if (res.StatusCode == HttpStatusCode.Unauthorized || res.StatusCode == HttpStatusCode.Forbidden)
                 throw new NotPairedException();
-            if (res.StatusCode == HttpStatusCode.NotFound) return 300; // this PlanAstro build has no N.I.N.A. Live yet
+            if (res.StatusCode == HttpStatusCode.NotFound) return -1; // not available for this account (or this PlanAstro build)
             await EnsureOk(res);
             try {
                 using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
