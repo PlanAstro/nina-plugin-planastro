@@ -27,6 +27,8 @@ namespace PlanAstro.NINA {
         public int PollSeconds { get; set; } = 60;
         public ArrivalAction OnArrival { get; set; } = ArrivalAction.OpenInFraming;
         public bool UsePlanAstroRig { get; set; } = true;
+        /// <summary>N.I.N.A. Live: report the running session to PlanAstro (status and a small picture of the latest frame).</summary>
+        public bool ShareLiveStatus { get; set; } = true;
         public List<SentTarget> Inbox { get; set; } = new();
     }
 

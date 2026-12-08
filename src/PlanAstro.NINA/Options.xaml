@@ -41,6 +41,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <TextBlock Grid.Row="0" Grid.Column="0" Margin="0,4" VerticalAlignment="Center" Text="This PC's name in PlanAstro" />
@@ -60,8 +61,14 @@
                           ToolTip="Off: frame with NINA's own telescope and camera"
                           IsChecked="{Binding UsePlanAstroRig}" />
 
-                <TextBlock Grid.Row="4" Grid.Column="0" Margin="0,4" VerticalAlignment="Center" Text="PlanAstro address" />
-                <TextBox Grid.Row="4" Grid.Column="1" Width="320" Margin="0,4" HorizontalAlignment="Left"
+                <TextBlock Grid.Row="4" Grid.Column="0" Margin="0,4,12,4" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Text="Show this session in PlanAstro (N.I.N.A. Live)" />
+                <CheckBox Grid.Row="4" Grid.Column="1" Margin="0,4" VerticalAlignment="Center" HorizontalAlignment="Left"
+                          ToolTip="Sends status and a small picture of the latest frame to your PlanAstro account. Light frames never leave this PC."
+                          IsChecked="{Binding ShareLiveStatus}" />
+
+                <TextBlock Grid.Row="5" Grid.Column="0" Margin="0,4" VerticalAlignment="Center" Text="PlanAstro address" />
+                <TextBox Grid.Row="5" Grid.Column="1" Width="320" Margin="0,4" HorizontalAlignment="Left"
                          Text="{Binding BaseUrl}" ToolTip="Leave as https://planastro.com unless testing a preview build" />
             </Grid>
 
