@@ -160,6 +160,7 @@ namespace PlanAstro.NINA {
                     var t = Num(c, "tempC") ?? throw new RefusedException("No temperature given.");
                     var min = Num(c, "minutes") ?? 10;
                     Notify($"cooling the camera to {t:0.#} °C");
+                    Ack(id, "waiting", $"Cooling to {t:0.#} °C over {min:0} min");
                     var ok = await camera.CoolCamera(t, TimeSpan.FromMinutes(min), progress, ct);
                     return ok ? $"Camera at {t:0.#} °C" : $"Cooling to {t:0.#} °C didn't finish";
                 }
@@ -167,6 +168,7 @@ namespace PlanAstro.NINA {
                     await FrameGuard(id, ct);
                     var min = Num(c, "minutes") ?? 10;
                     Notify("warming the camera");
+                    Ack(id, "waiting", $"Warming up over {min:0} min, then the cooler turns off");
                     var ok = await camera.WarmCamera(TimeSpan.FromMinutes(min), progress, ct);
                     return ok ? "Camera warmed up, cooler off" : "Warm-up didn't finish";
                 }
