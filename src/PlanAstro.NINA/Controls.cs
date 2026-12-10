@@ -43,6 +43,11 @@ namespace PlanAstro.NINA {
         private readonly HashSet<string> seen = new();
         private readonly SemaphoreSlim signal = new(0);
         private CancellationTokenSource current = new();
+        // The command running now (to say what a queued command is waiting for).
+        private volatile string runningCmd;
+        // When each queued command arrived: one that waited too long is skipped, not run late.
+        private readonly Dictionary<string, DateTime> received = new();
+        private static readonly TimeSpan MaxQueueWait = TimeSpan.FromSeconds(60);
         private TaskCompletionSource<bool> frameSaved = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private volatile bool busy;
 
@@ -85,6 +90,10 @@ namespace PlanAstro.NINA {
                 if (!allowed()) { Ack(id, "failed", "Control from PlanAstro is off on this PC. Turn it on in N.I.N.A. → Plugins → Installed → PlanAstro."); continue; }
                 if (cmd == "controls.ping") { Ack(id, "done", null); continue; }
                 if (cmd == "stop.all") { _ = Task.Run(() => StopEverything(id)); continue; }
+                if (cmd == "camera.stop") { StopTemperatureChange(id); continue; }
+                var ahead = runningCmd;
+                if (busy && ahead != null) Ack(id, "waiting", $"Queued: waiting for \"{Label(ahead)}\" to finish");
+                lock (received) received[id] = DateTime.UtcNow;
                 queue.Enqueue(c.Clone());
                 signal.Release();
             }
@@ -97,11 +106,20 @@ namespace PlanAstro.NINA {
                 if (!queue.TryDequeue(out var c)) continue;
                 busy = true;
                 var id = Str(c, "id"); var cmd = Str(c, "cmd");
+                DateTime got; lock (received) { if (!received.Remove(id, out got)) got = DateTime.UtcNow; }
+                if (DateTime.UtcNow - got > MaxQueueWait) {
+                    Ack(id, "failed", "Skipped: it waited over a minute behind another command. Send it again if you still want it.");
+                    busy = false;
+                    continue;
+                }
                 try {
                     using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, current.Token);
+                    runningCmd = cmd;
                     var result = await Run(id, cmd, c, linked.Token);
                     Ack(id, "done", result);
                     Log.Info($"PlanAstro control {cmd}: {result}");
+                } catch (AckedLaterException) {
+                    // result is reported when the background work ends
                 } catch (OperationCanceledException) {
                     Ack(id, "failed", "Cancelled");
                 } catch (RefusedException ex) {
@@ -109,7 +127,7 @@ namespace PlanAstro.NINA {
                 } catch (Exception ex) {
                     Log.Error($"PlanAstro control {cmd} failed", ex);
                     Ack(id, "failed", Short("N.I.N.A.: " + ex.Message));
-                } finally { busy = false; }
+                } finally { busy = false; runningCmd = null; }
             }
         }
 
@@ -154,15 +172,19 @@ namespace PlanAstro.NINA {
                     var t = Num(c, "tempC") ?? throw new RefusedException("No temperature given.");
                     var min = Num(c, "minutes") ?? 10;
                     Notify($"cooling the camera to {t:0.#} °C");
-                    var ok = await camera.CoolCamera(t, TimeSpan.FromMinutes(min), progress, ct);
-                    return ok ? $"Camera at {t:0.#} °C" : $"Cooling to {t:0.#} °C didn't finish";
+                    StartTemperatureChange(id, "camera.cool", $"Cooling to {t:0.#} °C over {min:0} min",
+                        tok => camera.CoolCamera(t, TimeSpan.FromMinutes(min), new Progress<global::NINA.Core.Model.ApplicationStatus>(), tok),
+                        $"Camera at {t:0.#} °C", $"Cooling to {t:0.#} °C didn't finish");
+                    throw new AckedLaterException();
                 }
                 case "camera.warm": {
                     await FrameGuard(id, ct);
                     var min = Num(c, "minutes") ?? 10;
                     Notify("warming the camera");
-                    var ok = await camera.WarmCamera(TimeSpan.FromMinutes(min), progress, ct);
-                    return ok ? "Camera warmed up, cooler off" : "Warm-up didn't finish";
+                    StartTemperatureChange(id, "camera.warm", $"Warming up over {min:0} min, then the cooler turns off",
+                        tok => camera.WarmCamera(TimeSpan.FromMinutes(min), new Progress<global::NINA.Core.Model.ApplicationStatus>(), tok),
+                        "Camera warmed up, cooler off", "Warm-up didn't finish");
+                    throw new AckedLaterException();
                 }
                 case "filter.set": {
                     await FrameGuard(id, ct);
@@ -257,12 +279,68 @@ namespace PlanAstro.NINA {
             try { if (guider.GetInfo()?.Connected == true) await guider.StopGuiding(ct); } catch (Exception ex) { Log.Error("PlanAstro: stop guiding before mount move", ex); }
         }
 
+        /// <summary>
+        /// "Stop" in the camera sheet: cancels cooling or warming in progress, like N.I.N.A.'s own
+        /// Cancel. N.I.N.A. then holds the sensor at its current temperature with the cooler on.
+        /// </summary>
+        private void StopTemperatureChange(string id) {
+            var running = tempCmd;
+            if (running == null) {
+                Ack(id, "done", "The camera wasn't cooling or warming");
+                return;
+            }
+            Notify(running == "camera.cool" ? "stopping cooling" : "stopping the warm-up");
+            CancelTemperatureChange(running == "camera.cool" ? "Cooling stopped; holding the current temperature" : "Warm-up stopped; holding the current temperature");
+            Ack(id, "done", running == "camera.cool" ? "Cooling stopped. The sensor holds its current temperature." : "Warm-up stopped. The sensor holds its current temperature with the cooler on.");
+        }
+
+        // Cooling and warming take minutes, so they run beside the command queue: guiding, the
+        // focuser and the rest keep working meanwhile. One at a time; a new one replaces the old.
+        private readonly object tempLock = new();
+        private CancellationTokenSource tempCts;
+        private volatile string tempCmd;
+        private volatile string tempStoppedAs;
+
+        private void CancelTemperatureChange(string why) {
+            lock (tempLock) {
+                if (tempCts == null) return;
+                tempStoppedAs = why;
+                try { tempCts.Cancel(); } catch { }
+            }
+        }
+
+        private void StartTemperatureChange(string id, string cmd, string waiting, Func<CancellationToken, Task<bool>> run, string doneMsg, string notDoneMsg) {
+            CancelTemperatureChange("Replaced by a newer temperature command");
+            CancellationTokenSource cts;
+            lock (tempLock) { cts = tempCts = new CancellationTokenSource(); tempCmd = cmd; tempStoppedAs = null; }
+            Ack(id, "waiting", waiting);
+            _ = Task.Run(async () => {
+                try {
+                    var ok = await run(cts.Token);
+                    Ack(id, ok ? "done" : "failed", ok ? doneMsg : notDoneMsg);
+                    Log.Info($"PlanAstro control {cmd}: {(ok ? doneMsg : notDoneMsg)}");
+                } catch (OperationCanceledException) {
+                    Ack(id, "done", tempStoppedAs ?? "Stopped");
+                } catch (Exception ex) {
+                    Log.Error($"PlanAstro control {cmd} failed", ex);
+                    Ack(id, "failed", Short("N.I.N.A.: " + ex.Message));
+                } finally {
+                    lock (tempLock) { if (tempCts == cts) { tempCts = null; tempCmd = null; } }
+                    cts.Dispose();
+                }
+            });
+        }
+
+        /// <summary>Thrown by a command that reports its own result later (cooling, warming).</summary>
+        private sealed class AckedLaterException : Exception { }
+
         private void StopEverything(string id) {
             try {
                 // Cancel whatever is waiting or running, then stop the sequence and the mount.
                 var old = current; current = new CancellationTokenSource(); try { old.Cancel(); } catch { }
                 while (queue.TryDequeue(out var q)) { var qid = Str(q, "id"); if (qid != null) Ack(qid, "failed", "Cancelled by Stop everything"); }
                 Paused = false;
+                CancelTemperatureChange("Stopped by Stop everything; holding the current temperature");
                 Notify("stop everything: stopping the sequence and the mount");
                 try { cancelSequence(); } catch (Exception ex) { Log.Error("PlanAstro: stop sequence", ex); }
                 try { telescope.StopSlew(); } catch (Exception ex) { Log.Error("PlanAstro: stop slew", ex); }
@@ -282,6 +360,13 @@ namespace PlanAstro.NINA {
         }
 
         private static string Short(string s) => s.Length > 190 ? s.Substring(0, 190) : s;
+        private static string Label(string cmd) => cmd switch {
+            "sequence.start" => "Start the sequence", "sequence.pause" => "Pause", "sequence.stop" => "Stop the sequence",
+            "guider.start" => "Start guiding", "guider.stop" => "Stop guiding",
+            "filter.set" => "Change filter", "focuser.move" => "Move focuser", "focuser.step" => "Move focuser",
+            "mount.home" => "Home", "mount.park" => "Park", "mount.unpark" => "Unpark", "mount.tracking" => "Tracking",
+            "camera.cool" => "Cool", "camera.warm" => "Warm up", _ => cmd
+        };
         private static string Str(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         private static bool Bool(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.True;
         private static double? Num(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
