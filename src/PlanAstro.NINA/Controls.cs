@@ -1,0 +1,275 @@
+using NINA.Equipment.Interfaces.Mediator;
+using NINA.Profile.Interfaces;
+using NINA.Sequencer.Interfaces.Mediator;
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace PlanAstro.NINA {
+
+    /// <summary>
+    /// N.I.N.A. Live Monitoring controls: runs commands sent from the owner's PlanAstro account.
+    ///
+    /// Off unless "Allow control from PlanAstro" is ticked in the plugin options on this PC.
+    /// Commands arrive in the replies to live reports, run one at a time, and their results go back
+    /// in later reports (waiting / done / failed). Rules that protect the session:
+    ///  - While a sequence runs, nothing that would change the frame is allowed (guiding, cooling,
+    ///    filter, focuser, tracking): stop the sequence first.
+    ///  - With no sequence but the camera exposing, those wait for the exposure to finish.
+    ///  - Home and Park may wait for the frame in progress to be saved, then stop the sequence.
+    ///  - "Stop everything" jumps the queue: it cancels whatever is waiting, stops the sequence and any slew.
+    /// Every command is also shown in N.I.N.A. as a notification and written to its log.
+    /// </summary>
+    internal sealed class Controls {
+        private readonly ICameraMediator camera;
+        private readonly IGuiderMediator guider;
+        private readonly ITelescopeMediator telescope;
+        private readonly IFilterWheelMediator filterWheel;
+        private readonly IFocuserMediator focuser;
+        private readonly ISequenceMediator sequence;
+        private readonly IProfileService profile;
+        private readonly Func<bool> allowed;
+        private readonly Func<bool> running;
+        private readonly Func<bool> exposing;
+        private readonly Action cancelSequence;
+
+        private readonly ConcurrentQueue<JsonElement> queue = new();
+        private readonly ConcurrentQueue<Dictionary<string, object>> acks = new();
+        private readonly HashSet<string> seen = new();
+        private readonly SemaphoreSlim signal = new(0);
+        private CancellationTokenSource current = new();
+        private TaskCompletionSource<bool> frameSaved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private volatile bool busy;
+
+        public Controls(Func<bool> allowed, Func<bool> running, Func<bool> exposing, Action cancelSequence,
+            ICameraMediator camera, IGuiderMediator guider, ITelescopeMediator telescope, IFilterWheelMediator filterWheel,
+            IFocuserMediator focuser, ISequenceMediator sequence, IProfileService profile) {
+            this.allowed = allowed; this.running = running; this.exposing = exposing; this.cancelSequence = cancelSequence;
+            this.camera = camera; this.guider = guider; this.telescope = telescope; this.filterWheel = filterWheel;
+            this.focuser = focuser; this.sequence = sequence; this.profile = profile;
+        }
+
+        /// <summary>True while a command is queued or running, so the reporter keeps reporting quickly.</summary>
+        public bool Active => busy || !queue.IsEmpty || !acks.IsEmpty;
+
+        /// <summary>Called by the reporter when N.I.N.A. saves a frame.</summary>
+        public void OnFrameSaved() { var t = frameSaved; frameSaved = new(TaskCreationOptions.RunContinuationsAsynchronously); t.TrySetResult(true); }
+
+        /// <summary>Results to send with the next report.</summary>
+        public List<Dictionary<string, object>> TakeAcks() {
+            var list = new List<Dictionary<string, object>>();
+            while (list.Count < 20 && acks.TryDequeue(out var a)) list.Add(a);
+            return list;
+        }
+
+        /// <summary>Results whose report failed to send go out with the next one.</summary>
+        public void Requeue(List<Dictionary<string, object>> list) { foreach (var a in list) acks.Enqueue(a); }
+
+        /// <summary>New commands from PlanAstro's reply. Stop everything runs at once; the rest queue.</summary>
+        public void Accept(IEnumerable<JsonElement> commands) {
+            foreach (var c in commands) {
+                var id = Str(c, "id"); var cmd = Str(c, "cmd");
+                if (id == null || cmd == null) continue;
+                lock (seen) { if (!seen.Add(id)) continue; if (seen.Count > 500) seen.Clear(); }
+                if (!allowed()) { Ack(id, "failed", "Control from PlanAstro is off on this PC. Turn it on in N.I.N.A. → Plugins → Installed → PlanAstro."); continue; }
+                if (cmd == "controls.ping") { Ack(id, "done", null); continue; }
+                if (cmd == "stop.all") { _ = Task.Run(() => StopEverything(id)); continue; }
+                queue.Enqueue(c.Clone());
+                signal.Release();
+            }
+        }
+
+        /// <summary>Runs queued commands one at a time until cancelled.</summary>
+        public async Task Loop(CancellationToken ct) {
+            while (!ct.IsCancellationRequested) {
+                try { await signal.WaitAsync(ct); } catch (OperationCanceledException) { return; }
+                if (!queue.TryDequeue(out var c)) continue;
+                busy = true;
+                var id = Str(c, "id"); var cmd = Str(c, "cmd");
+                try {
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, current.Token);
+                    var result = await Run(id, cmd, c, linked.Token);
+                    Ack(id, "done", result);
+                    Log.Info($"PlanAstro control {cmd}: {result}");
+                } catch (OperationCanceledException) {
+                    Ack(id, "failed", "Cancelled");
+                } catch (RefusedException ex) {
+                    Ack(id, "failed", ex.Message);
+                } catch (Exception ex) {
+                    Log.Error($"PlanAstro control {cmd} failed", ex);
+                    Ack(id, "failed", Short("N.I.N.A.: " + ex.Message));
+                } finally { busy = false; }
+            }
+        }
+
+        private async Task<string> Run(string id, string cmd, JsonElement c, CancellationToken ct) {
+            var progress = new Progress<global::NINA.Core.Model.ApplicationStatus>();
+            switch (cmd) {
+                case "sequence.start": {
+                    if (running()) throw new RefusedException("A sequence is already running.");
+                    Notify("starting the sequence");
+                    _ = Task.Run(async () => { try { await sequence.StartAdvancedSequence(false); } catch (Exception ex) { Log.Error("PlanAstro: sequence start failed", ex); } });
+                    await Task.Delay(1500, ct);
+                    return running() ? "Sequence started" : "Start sent to N.I.N.A. Check the sequence if it doesn't begin.";
+                }
+                case "sequence.stop": {
+                    if (!running()) return "No sequence was running";
+                    await StopSequence(id, Bool(c, "afterFrame"), ct);
+                    return "Sequence stopped";
+                }
+                case "guider.start": {
+                    await FrameGuard(id, ct);
+                    Notify("starting guiding");
+                    var ok = await guider.StartGuiding(Bool(c, "calibrate"), progress, ct);
+                    if (!ok) throw new RefusedException("Guiding didn't start. Check PHD2 on the PC.");
+                    return "Guiding";
+                }
+                case "guider.stop": {
+                    await FrameGuard(id, ct);
+                    Notify("stopping guiding");
+                    await guider.StopGuiding(ct);
+                    return "Guiding stopped";
+                }
+                case "camera.cool": {
+                    await FrameGuard(id, ct);
+                    var t = Num(c, "tempC") ?? throw new RefusedException("No temperature given.");
+                    var min = Num(c, "minutes") ?? 10;
+                    Notify($"cooling the camera to {t:0.#} °C");
+                    var ok = await camera.CoolCamera(t, TimeSpan.FromMinutes(min), progress, ct);
+                    return ok ? $"Camera at {t:0.#} °C" : $"Cooling to {t:0.#} °C didn't finish";
+                }
+                case "camera.warm": {
+                    await FrameGuard(id, ct);
+                    var min = Num(c, "minutes") ?? 10;
+                    Notify("warming the camera");
+                    var ok = await camera.WarmCamera(TimeSpan.FromMinutes(min), progress, ct);
+                    return ok ? "Camera warmed up, cooler off" : "Warm-up didn't finish";
+                }
+                case "filter.set": {
+                    await FrameGuard(id, ct);
+                    var pos = (short)(Num(c, "position") ?? -1);
+                    var f = profile?.ActiveProfile?.FilterWheelSettings?.FilterWheelFilters?.FirstOrDefault(x => x.Position == pos)
+                        ?? throw new RefusedException("That filter position isn't in N.I.N.A.'s filter list.");
+                    Notify($"moving the filter wheel to {f.Name}");
+                    var got = await filterWheel.ChangeFilter(f, ct, progress);
+                    return $"Filter {got?.Name ?? f.Name} in place";
+                }
+                case "focuser.move": {
+                    await FrameGuard(id, ct);
+                    var pos = (int)(Num(c, "position") ?? throw new RefusedException("No position given."));
+                    Notify($"moving the focuser to {pos}");
+                    var now = await focuser.MoveFocuser(pos, ct);
+                    return $"Focuser at {now:N0}";
+                }
+                case "focuser.step": {
+                    await FrameGuard(id, ct);
+                    var steps = (int)(Num(c, "steps") ?? 0);
+                    if (steps == 0) throw new RefusedException("No steps given.");
+                    Notify($"moving the focuser {(steps > 0 ? "out" : "in")} {Math.Abs(steps)}");
+                    var now = await focuser.MoveFocuserRelative(steps, ct);
+                    return $"Moved {(steps > 0 ? "out" : "in")} {Math.Abs(steps):N0} · now {now:N0}";
+                }
+                case "mount.home": {
+                    if (telescope.GetInfo()?.CanFindHome != true) throw new RefusedException("This mount can't find home in N.I.N.A.");
+                    if (running()) await StopSequence(id, Bool(c, "afterFrame"), ct);
+                    else await FrameGuard(id, ct);
+                    Notify("homing the mount");
+                    await StopGuidingQuietly(ct);
+                    var ok = await telescope.FindHome(progress, ct);
+                    return ok ? "Mount is home" : "Homing didn't finish";
+                }
+                case "mount.park": {
+                    if (telescope.GetInfo()?.CanPark != true) throw new RefusedException("This mount can't park in N.I.N.A.");
+                    if (running()) await StopSequence(id, Bool(c, "afterFrame"), ct);
+                    else await FrameGuard(id, ct);
+                    Notify("parking the mount");
+                    await StopGuidingQuietly(ct);
+                    var ok = await telescope.ParkTelescope(progress, ct);
+                    return ok ? "Mount parked" : "Parking didn't finish";
+                }
+                case "mount.unpark": {
+                    if (running()) throw new RefusedException("A sequence is running.");
+                    Notify("unparking the mount");
+                    var ok = await telescope.UnparkTelescope(progress, ct);
+                    return ok ? "Mount unparked" : "Unpark didn't finish";
+                }
+                case "mount.tracking": {
+                    var on = Bool(c, "on");
+                    if (!on) await FrameGuard(id, ct);
+                    Notify(on ? "starting tracking" : "stopping tracking");
+                    var ok = telescope.SetTrackingEnabled(on);
+                    return ok ? (on ? "Tracking on" : "Tracking off") : "The mount didn't accept that";
+                }
+                default:
+                    throw new RefusedException("This plugin version doesn't know that command. Update the PlanAstro plugin.");
+            }
+        }
+
+        /// <summary>Equipment changes never happen under a running sequence, and wait for a manual exposure to end.</summary>
+        private async Task FrameGuard(string id, CancellationToken ct) {
+            if (running()) throw new RefusedException("A sequence is running. Stop it first, so the sequence isn't disturbed.");
+            if (!exposing()) return;
+            Ack(id, "waiting", "Waiting for the exposure to finish");
+            var until = DateTime.UtcNow.AddMinutes(30);
+            while (exposing()) {
+                if (DateTime.UtcNow > until) throw new RefusedException("The exposure didn't finish within 30 minutes.");
+                await Task.Delay(1000, ct);
+            }
+        }
+
+        private async Task StopSequence(string id, bool afterFrame, CancellationToken ct) {
+            if (afterFrame && exposing()) {
+                Ack(id, "waiting", "Waiting for the frame in progress to be saved");
+                var saved = frameSaved.Task;
+                var done = await Task.WhenAny(saved, Task.Delay(TimeSpan.FromHours(2), ct));
+                ct.ThrowIfCancellationRequested();
+                if (done != saved) throw new RefusedException("The frame wasn't saved within 2 hours.");
+            }
+            Notify("stopping the sequence");
+            cancelSequence();
+            var until = DateTime.UtcNow.AddSeconds(90);
+            while (running()) {
+                if (DateTime.UtcNow > until) throw new RefusedException("The sequence didn't stop within 90 seconds.");
+                await Task.Delay(500, ct);
+            }
+        }
+
+        private async Task StopGuidingQuietly(CancellationToken ct) {
+            try { if (guider.GetInfo()?.Connected == true) await guider.StopGuiding(ct); } catch (Exception ex) { Log.Error("PlanAstro: stop guiding before mount move", ex); }
+        }
+
+        private void StopEverything(string id) {
+            try {
+                // Cancel whatever is waiting or running, then stop the sequence and the mount.
+                var old = current; current = new CancellationTokenSource(); try { old.Cancel(); } catch { }
+                while (queue.TryDequeue(out var q)) { var qid = Str(q, "id"); if (qid != null) Ack(qid, "failed", "Cancelled by Stop everything"); }
+                Notify("stop everything: stopping the sequence and the mount");
+                try { cancelSequence(); } catch (Exception ex) { Log.Error("PlanAstro: stop sequence", ex); }
+                try { telescope.StopSlew(); } catch (Exception ex) { Log.Error("PlanAstro: stop slew", ex); }
+                Ack(id, "done", "Stopped the sequence and any mount movement");
+            } catch (Exception ex) {
+                Log.Error("PlanAstro: stop everything", ex);
+                Ack(id, "failed", Short("N.I.N.A.: " + ex.Message));
+            }
+        }
+
+        private void Ack(string id, string state, string message) =>
+            acks.Enqueue(new Dictionary<string, object> { ["id"] = id, ["state"] = state, ["message"] = message == null ? null : Short(message) });
+
+        private static void Notify(string what) {
+            Log.Info("PlanAstro control: " + what);
+            try { global::NINA.Core.Utility.Notification.Notification.ShowInformation("PlanAstro (from your phone): " + what); } catch { }
+        }
+
+        private static string Short(string s) => s.Length > 190 ? s.Substring(0, 190) : s;
+        private static string Str(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        private static bool Bool(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.True;
+        private static double? Num(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+
+        private sealed class RefusedException : Exception { public RefusedException(string m) : base(m) { } }
+    }
+}

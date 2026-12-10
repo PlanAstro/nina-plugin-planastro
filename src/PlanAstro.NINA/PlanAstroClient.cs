@@ -108,21 +108,25 @@ namespace PlanAstro.NINA {
         /// <summary>N.I.N.A. Live: sends the current status. Returns how many seconds PlanAstro wants until the next report.</summary>
         /// <summary>Sends one N.I.N.A. Live report. Returns when to report next (seconds; -1 when PlanAstro
         /// doesn't take reports for this account) and whether someone has N.I.N.A. Live open.</summary>
-        public async Task<(int next, bool watched)> PostLive(System.Collections.Generic.Dictionary<string, object> status, CancellationToken ct) {
+        /// <summary>Sends a live report. Returns the next report time, whether someone is watching, and any control commands.</summary>
+        public async Task<(int next, bool watched, System.Collections.Generic.List<JsonElement> commands)> PostLive(System.Collections.Generic.Dictionary<string, object> status, CancellationToken ct) {
+            var commands = new System.Collections.Generic.List<JsonElement>();
             using var req = Request(HttpMethod.Post, "api/nina/live");
             req.Content = JsonContent.Create(status, options: LiveReporter.Json);
             using var res = await http.SendAsync(req, ct);
             if (res.StatusCode == HttpStatusCode.Unauthorized || res.StatusCode == HttpStatusCode.Forbidden)
                 throw new NotPairedException();
-            if (res.StatusCode == HttpStatusCode.NotFound) return (-1, false); // not available for this account (or this PlanAstro build)
+            if (res.StatusCode == HttpStatusCode.NotFound) return (-1, false, commands); // not available for this account (or this PlanAstro build)
             await EnsureOk(res);
             var next = 60; var watched = false;
             try {
                 using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
                 if (doc.RootElement.TryGetProperty("nextSeconds", out var n) && n.TryGetInt32(out var sec)) next = sec;
                 if (doc.RootElement.TryGetProperty("watched", out var w) && w.ValueKind == JsonValueKind.True) watched = true;
+                if (doc.RootElement.TryGetProperty("commands", out var cs) && cs.ValueKind == JsonValueKind.Array)
+                    foreach (var c in cs.EnumerateArray()) if (commands.Count < 20) commands.Add(c.Clone());
             } catch { }
-            return (next, watched);
+            return (next, watched, commands);
         }
 
         private static async Task EnsureOk(HttpResponseMessage res) {

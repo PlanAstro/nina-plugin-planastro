@@ -35,6 +35,7 @@ namespace PlanAstro.NINA {
         private readonly PluginSettings settings;
         private readonly PlanAstroClient client;
         private readonly LiveReporter live;
+        private readonly Controls controls;
         private readonly CancellationTokenSource stop = new();
         private string token;
 
@@ -61,7 +62,13 @@ namespace PlanAstro.NINA {
             Status = IsPaired ? $"Connected to {settings.Account}" : "Not connected";
             _ = Task.Run(() => PollLoop(stop.Token));
 
-            live = new LiveReporter(client, () => settings.ShareLiveStatus, camera, guider, telescope, filterWheel, focuser, safety, imageSave, sequence);
+            var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0.0";
+            live = new LiveReporter(client, () => settings.ShareLiveStatus, camera, guider, telescope, filterWheel, focuser, safety, imageSave, sequence,
+                profileService, () => settings.ShareLiveStatus && settings.AllowControl, version);
+            controls = new Controls(() => settings.ShareLiveStatus && settings.AllowControl, live.SequenceRunning, live.CameraExposing, live.CancelSequence,
+                camera, guider, telescope, filterWheel, focuser, sequence, profileService);
+            live.Controls = controls;
+            _ = Task.Run(() => controls.Loop(stop.Token));
             _ = Task.Run(() => live.Loop(() => IsPaired, stop.Token));
         }
 
@@ -106,6 +113,12 @@ namespace PlanAstro.NINA {
         public bool ShareLiveStatus {
             get => settings.ShareLiveStatus;
             set { settings.ShareLiveStatus = value; SettingsStore.Save(settings); Raise(); }
+        }
+
+        /// <summary>N.I.N.A. Live Monitoring controls: allow the paired PlanAstro account to control equipment.</summary>
+        public bool AllowControl {
+            get => settings.AllowControl;
+            set { settings.AllowControl = value; SettingsStore.Save(settings); Raise(); }
         }
 
         public bool OpenNewArrivals {
