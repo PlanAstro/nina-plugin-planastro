@@ -43,6 +43,9 @@ namespace PlanAstro.NINA {
         private readonly HashSet<string> seen = new();
         private readonly SemaphoreSlim signal = new(0);
         private CancellationTokenSource current = new();
+        // The command running now, and why it was cancelled (set by "Stop" for cooling/warming).
+        private volatile string runningCmd;
+        private volatile string cancelledAs;
         private TaskCompletionSource<bool> frameSaved = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private volatile bool busy;
 
@@ -85,6 +88,7 @@ namespace PlanAstro.NINA {
                 if (!allowed()) { Ack(id, "failed", "Control from PlanAstro is off on this PC. Turn it on in N.I.N.A. → Plugins → Installed → PlanAstro."); continue; }
                 if (cmd == "controls.ping") { Ack(id, "done", null); continue; }
                 if (cmd == "stop.all") { _ = Task.Run(() => StopEverything(id)); continue; }
+                if (cmd == "camera.stop") { StopTemperatureChange(id); continue; }
                 queue.Enqueue(c.Clone());
                 signal.Release();
             }
@@ -99,17 +103,19 @@ namespace PlanAstro.NINA {
                 var id = Str(c, "id"); var cmd = Str(c, "cmd");
                 try {
                     using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, current.Token);
+                    runningCmd = cmd; cancelledAs = null;
                     var result = await Run(id, cmd, c, linked.Token);
                     Ack(id, "done", result);
                     Log.Info($"PlanAstro control {cmd}: {result}");
                 } catch (OperationCanceledException) {
-                    Ack(id, "failed", "Cancelled");
+                    if (cancelledAs != null) Ack(id, "done", cancelledAs);
+                    else Ack(id, "failed", "Cancelled");
                 } catch (RefusedException ex) {
                     Ack(id, "failed", ex.Message);
                 } catch (Exception ex) {
                     Log.Error($"PlanAstro control {cmd} failed", ex);
                     Ack(id, "failed", Short("N.I.N.A.: " + ex.Message));
-                } finally { busy = false; }
+                } finally { busy = false; runningCmd = null; }
             }
         }
 
@@ -255,6 +261,22 @@ namespace PlanAstro.NINA {
 
         private async Task StopGuidingQuietly(CancellationToken ct) {
             try { if (guider.GetInfo()?.Connected == true) await guider.StopGuiding(ct); } catch (Exception ex) { Log.Error("PlanAstro: stop guiding before mount move", ex); }
+        }
+
+        /// <summary>
+        /// "Stop" in the camera sheet: cancels cooling or warming in progress, like N.I.N.A.'s own
+        /// Cancel. N.I.N.A. then holds the sensor at its current temperature with the cooler on.
+        /// </summary>
+        private void StopTemperatureChange(string id) {
+            var running = runningCmd;
+            if (running != "camera.cool" && running != "camera.warm") {
+                Ack(id, "done", "The camera wasn't cooling or warming");
+                return;
+            }
+            cancelledAs = running == "camera.cool" ? "Cooling stopped; holding the current temperature" : "Warm-up stopped; holding the current temperature";
+            Notify(running == "camera.cool" ? "stopping cooling" : "stopping the warm-up");
+            var old = current; current = new CancellationTokenSource(); try { old.Cancel(); } catch { }
+            Ack(id, "done", running == "camera.cool" ? "Cooling stopped. The sensor holds its current temperature." : "Warm-up stopped. The sensor holds its current temperature with the cooler on.");
         }
 
         private void StopEverything(string id) {
