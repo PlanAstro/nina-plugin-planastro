@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0.2 (2026-12-10)
+
+- Pause and Resume from N.I.N.A. Live Monitoring. Pause lets the frame in progress finish and be saved, then stops the sequence; PlanAstro shows it as paused. Resume starts it again, and N.I.N.A. carries on from the first unfinished instruction (N.I.N.A. has no pause of its own; this is the same as Stop, then Start, in N.I.N.A.). Starting the sequence in N.I.N.A. also clears the paused state.
+
 ## 1.2.0.1 (2026-12-10)
 
 - "Allow control from PlanAstro" is now **on by default**, including for PCs that installed 1.2.0.0. To turn remote control off, untick it in N.I.N.A. → Plugins → Installed → PlanAstro; N.I.N.A. Live Monitoring then stays view-only. Commands from the app still need the panel unlocked, safety rules still run on this PC, and every command still shows as a notification.

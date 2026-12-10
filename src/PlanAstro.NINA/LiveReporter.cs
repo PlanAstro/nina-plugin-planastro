@@ -192,6 +192,7 @@ namespace PlanAstro.NINA {
 
         private Dictionary<string, object> Build() {
             var running = IsRunning();
+            if (running && Controls != null) Controls.Paused = false; // started again, here or from PlanAstro
             var (root, mode, name) = ActiveSequence(running);
             nodeCount = 0;
             var tree = root != null ? NodeFor(root, 0, null) : null;
@@ -203,7 +204,7 @@ namespace PlanAstro.NINA {
                 ["plugin"] = version,
                 // 1 = this PC takes control commands (the owner allowed it in the plugin options).
                 ["controls"] = allowControls() ? 1 : 0,
-                ["state"] = running ? "running" : (tree != null && (string)tree["s"] == "failed" ? "error" : "idle"),
+                ["state"] = running ? "running" : Controls?.Paused == true ? "paused" : (tree != null && (string)tree["s"] == "failed" ? "error" : "idle"),
             };
             if (step != null) {
                 status["activity"] = Activity(step);
