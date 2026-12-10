@@ -1,5 +1,7 @@
 using NINA.Equipment.Equipment.MyCamera;
+using NINA.Core.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
+using NINA.Profile.Interfaces;
 using NINA.Sequencer.Interfaces.Mediator;
 using NINA.WPF.Base.Interfaces.Mediator;
 using System;
@@ -19,7 +21,7 @@ namespace PlanAstro.NINA {
 
     /// <summary>
     /// N.I.N.A. Live: reports what N.I.N.A. is doing to PlanAstro so the paired account can watch the session
-    /// (Menu → N.I.N.A. Live). Read-only: it never changes equipment or the sequence.
+    /// (the N.I.N.A. Live Monitoring chart button). Reporting is read-only; optional control commands are run by Controls (off unless the owner allows it).
     /// Light frames never leave this PC. The only picture is a small JPEG of the latest saved frame, made from the
     /// image N.I.N.A. already rendered for display, and replaced by the next one.
     /// Sends every 5 s while the owner has N.I.N.A. Live open in PlanAstro and once a minute otherwise; pictures only while it is open.
@@ -55,11 +57,22 @@ namespace PlanAstro.NINA {
         private DateTime exposureStartedUtc;
         private int nodeCount;
         private readonly CameraWatch camWatch = new();
+        // Controls (1.2): commands from PlanAstro, run by Controls; and what the panel needs to show them.
+        private readonly IProfileService profile;
+        private readonly Func<bool> allowControls;
+        private readonly string version;
+        internal Controls Controls { get; set; }
+        private readonly List<double[]> guideSteps = new();   // last guide steps [RA, Dec], arcsec (px if unknown)
+        private bool? guiding;
 
         public LiveReporter(PlanAstroClient client, Func<bool> enabled, ICameraMediator camera, IGuiderMediator guider,
             ITelescopeMediator telescope, IFilterWheelMediator filterWheel, IFocuserMediator focuser,
-            ISafetyMonitorMediator safety, IImageSaveMediator imageSave, ISequenceMediator sequence) {
+            ISafetyMonitorMediator safety, IImageSaveMediator imageSave, ISequenceMediator sequence,
+            IProfileService profile, Func<bool> allowControls, string version) {
             this.client = client;
+            this.profile = profile;
+            this.allowControls = allowControls;
+            this.version = version;
             this.enabled = enabled;
             this.camera = camera;
             this.guider = guider;
@@ -74,6 +87,13 @@ namespace PlanAstro.NINA {
             // Target Scheduler, other plugins), so the countdown doesn't depend on the sequence tree.
             try { camera?.RegisterConsumer(camWatch); } catch (Exception ex) { Log.Error("Live: could not watch the camera", ex); }
             try {
+                if (guider != null) {
+                    guider.GuideEvent += OnGuideStep;
+                    guider.GuidingStarted += (_, _) => { guiding = true; return Task.CompletedTask; };
+                    guider.GuidingStopped += (_, _) => { guiding = false; return Task.CompletedTask; };
+                }
+            } catch (Exception ex) { Log.Error("Live: could not watch guiding", ex); }
+            try {
                 if (sequence != null) {
                     sequence.SequenceStarting += (_, _) => { AddLog("Sequence started"); return Task.CompletedTask; };
                     sequence.SequenceFinished += (_, _) => { AddLog("Sequence finished"); return Task.CompletedTask; };
@@ -84,22 +104,59 @@ namespace PlanAstro.NINA {
         public void Detach() {
             try { if (imageSave != null) imageSave.ImageSaved -= OnImageSaved; } catch { }
             try { camera?.RemoveConsumer(camWatch); } catch { }
+            try { if (guider != null) guider.GuideEvent -= OnGuideStep; } catch { }
+        }
+
+        private void OnGuideStep(object sender, IGuideStep step) {
+            try {
+                double scale = 1; string unit = "px";
+                try { var ps = guider.GetInfo()?.PixelScale ?? 0; if (ps > 0 && !double.IsNaN(ps)) { scale = ps; unit = "arcsec"; } } catch { }
+                lock (guideSteps) {
+                    guideUnit = unit;
+                    guideSteps.Add(new[] { Math.Round(Clamp(step.RADistanceRaw * scale), 3), Math.Round(Clamp(step.DECDistanceRaw * scale), 3) });
+                    if (guideSteps.Count > 100) guideSteps.RemoveRange(0, guideSteps.Count - 100);
+                }
+                guiding = true;
+            } catch { }
+        }
+        private string guideUnit = "arcsec";
+        private static double Clamp(double v) => double.IsNaN(v) || double.IsInfinity(v) ? 0 : Math.Max(-999, Math.Min(999, v));
+
+        /// <summary>For Controls: is a sequence running, is the camera exposing, stop the sequence.</summary>
+        internal bool SequenceRunning() => IsRunning();
+        internal bool CameraExposing() => camWatch.Read().exposing;
+        internal void CancelSequence() {
+            try { if (sequence != null && sequence.IsAdvancedSequenceRunning()) sequence.CancelAdvancedSequence(); } catch (Exception ex) { Log.Error("Live: cancel advanced sequence", ex); }
+            try {
+                var vm = SimpleVM();
+                if (Get(vm, "IsRunning") is bool b && b) {
+                    foreach (var name in new[] { "CancelSequenceCommand", "CancelCommand" }) {
+                        if (Get(vm, name) is System.Windows.Input.ICommand cmd) {
+                            System.Windows.Application.Current?.Dispatcher?.Invoke(() => { if (cmd.CanExecute(null)) cmd.Execute(null); });
+                            break;
+                        }
+                    }
+                }
+            } catch (Exception ex) { Log.Error("Live: cancel simple sequence", ex); }
         }
 
         /// <summary>Runs until cancelled. Waits for the next report time PlanAstro asks for.</summary>
         public async Task Loop(Func<bool> paired, CancellationToken ct) {
             try { await Task.Delay(TimeSpan.FromSeconds(10), ct); } catch (OperationCanceledException) { return; }
             var wait = 60;
+            Dictionary<string, object> lastBody = null;
             while (!ct.IsCancellationRequested) {
+                lastBody = null;
                 if (paired() && enabled()) {
                     try {
                         var body = Build();
+                        lastBody = body;
                         string seqJson = null;
                         if (body.TryGetValue("sequence", out var seq)) {
                             seqJson = JsonSerializer.Serialize(seq, Json);
                             if (seqJson == sentSequence && DateTime.UtcNow - sentSequenceAt < TimeSpan.FromMinutes(10)) body.Remove("sequence");
                         }
-                        var (next, isWatched) = await client.PostLive(body, ct);
+                        var (next, isWatched, commands) = await client.PostLive(body, ct);
                         if (next < 0) {            // PlanAstro didn't store it (N.I.N.A. Live not available for this account)
                             sentSequence = null;
                             wait = 300;
@@ -110,11 +167,19 @@ namespace PlanAstro.NINA {
                                 if (body.TryGetValue("preview", out var pv) && pv is Dictionary<string, object> pd && ReferenceEquals(pd["jpeg"], pendingPreview)) pendingPreview = null;
                             }
                             if (body.ContainsKey("sequence")) { sentSequence = seqJson; sentSequenceAt = DateTime.UtcNow; }
-                            wait = Math.Clamp(next, 5, 300);
+                            if (commands.Count > 0) Controls?.Accept(commands);
+                            wait = Math.Clamp(next, 2, 300);
+                            // Results waiting to go back, or a command running: report quickly.
+                            if (Controls?.Active == true) wait = Math.Min(wait, 2);
                         }
                     } catch (OperationCanceledException) { return;
                     } catch (NotPairedException) { wait = 120;
-                    } catch (Exception ex) { Log.Error("Live status not sent", ex); wait = 60; }
+                    } catch (Exception ex) {
+                        Log.Error("Live status not sent", ex);
+                        // Command results go out with the next report instead of being lost.
+                        if (lastBody != null && lastBody.TryGetValue("acks", out var a) && a is List<Dictionary<string, object>> al) Controls?.Requeue(al);
+                        wait = Controls?.Active == true ? 5 : 60;
+                    }
                 } else {
                     wait = 60;
                 }
@@ -135,6 +200,9 @@ namespace PlanAstro.NINA {
             var status = new Dictionary<string, object> {
                 ["v"] = 1,
                 ["at"] = Iso(DateTime.UtcNow),
+                ["plugin"] = version,
+                // 1 = this PC takes control commands (the owner allowed it in the plugin options).
+                ["controls"] = allowControls() ? 1 : 0,
                 ["state"] = running ? "running" : (tree != null && (string)tree["s"] == "failed" ? "error" : "idle"),
             };
             if (step != null) {
@@ -153,19 +221,25 @@ namespace PlanAstro.NINA {
                 var c = camera?.GetInfo();
                 if (c != null) status["camera"] = new Dictionary<string, object> {
                     ["connected"] = c.Connected, ["name"] = Trim(c.Name, 80), ["tempC"] = N(c.Temperature),
-                    ["setpointC"] = N(c.TemperatureSetPoint), ["coolerPct"] = N(c.CoolerPower), ["state"] = c.CameraState.ToString()
+                    ["setpointC"] = N(c.TemperatureSetPoint), ["coolerPct"] = N(c.CoolerPower), ["state"] = c.CameraState.ToString(),
+                    ["coolerOn"] = c.CoolerOn, ["canSetTemp"] = c.CanSetTemperature
                 };
             });
             Try(() => {
                 var g = guider?.GetInfo();
                 if (g != null) {
                     var rms = g.RMSError;
-                    status["guider"] = new Dictionary<string, object> {
+                    var gd = new Dictionary<string, object> {
                         ["connected"] = g.Connected,
                         ["rmsTotal"] = rms != null ? N(rms.Total.Arcseconds) : null,
                         ["rmsRa"] = rms != null ? N(rms.RA.Arcseconds) : null,
                         ["rmsDec"] = rms != null ? N(rms.Dec.Arcseconds) : null,
+                        ["guiding"] = g.Connected ? guiding : null,
                     };
+                    lock (guideSteps) {
+                        if (watched && guideSteps.Count > 0) { gd["steps"] = guideSteps.Select(x => x.ToArray()).ToList(); gd["unit"] = guideUnit; }
+                    }
+                    status["guider"] = gd;
                 }
             });
             Try(() => {
@@ -173,16 +247,26 @@ namespace PlanAstro.NINA {
                 if (t != null) status["mount"] = new Dictionary<string, object> {
                     ["connected"] = t.Connected, ["tracking"] = t.TrackingEnabled, ["parked"] = t.AtPark, ["atHome"] = t.AtHome,
                     ["slewing"] = t.Slewing, ["altDeg"] = N(t.Altitude), ["pier"] = t.SideOfPier.ToString().Replace("pier", ""),
-                    ["flipInHours"] = N(t.TimeToMeridianFlip)
+                    ["flipInHours"] = N(t.TimeToMeridianFlip),
+                    ["azDeg"] = N(t.Azimuth), ["canHome"] = t.CanFindHome, ["canPark"] = t.CanPark, ["canTrack"] = t.CanSetTrackingEnabled,
+                    ["name"] = Trim(t.Name, 80)
                 };
             });
             Try(() => {
                 var f = filterWheel?.GetInfo();
-                if (f != null) status["filter"] = new Dictionary<string, object> { ["connected"] = f.Connected, ["name"] = Trim(f.SelectedFilter?.Name, 40) };
+                if (f != null) {
+                    var fd = new Dictionary<string, object> {
+                        ["connected"] = f.Connected, ["name"] = Trim(f.SelectedFilter?.Name, 40), ["moving"] = f.IsMoving
+                    };
+                    if (f.SelectedFilter != null) fd["position"] = (int)f.SelectedFilter.Position;
+                    var list = profile?.ActiveProfile?.FilterWheelSettings?.FilterWheelFilters;
+                    if (list != null) fd["wheel"] = list.Take(20).Select(x => new Dictionary<string, object> { ["position"] = (int)x.Position, ["name"] = Trim(x.Name, 40) ?? "" }).ToList();
+                    status["filter"] = fd;
+                }
             });
             Try(() => {
                 var f = focuser?.GetInfo();
-                if (f != null) status["focuser"] = new Dictionary<string, object> { ["connected"] = f.Connected, ["position"] = f.Position, ["tempC"] = N(f.Temperature) };
+                if (f != null) status["focuser"] = new Dictionary<string, object> { ["connected"] = f.Connected, ["position"] = f.Position, ["tempC"] = N(f.Temperature), ["moving"] = f.IsMoving };
             });
             Try(() => {
                 var s = safety?.GetInfo();
@@ -199,6 +283,8 @@ namespace PlanAstro.NINA {
                 status["exposure"] = ex;
                 if (!status.TryGetValue("activity", out var act) || act as string is null or "Running") status["activity"] = "Exposing";
             }
+            var acks = Controls?.TakeAcks();
+            if (acks != null && acks.Count > 0) status["acks"] = acks;
             lock (gate) {
                 if (lastImage != null) status["lastImage"] = lastImage;
                 status["log"] = log.ToList();
@@ -418,6 +504,7 @@ namespace PlanAstro.NINA {
         // ---------- saved images ----------
 
         private void OnImageSaved(object sender, ImageSavedEventArgs e) {
+            try { Controls?.OnFrameSaved(); } catch { }
             try {
                 var meta = e.MetaData;
                 var img = new Dictionary<string, object> {

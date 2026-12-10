@@ -29,6 +29,8 @@ namespace PlanAstro.NINA {
         public bool UsePlanAstroRig { get; set; } = true;
         /// <summary>N.I.N.A. Live: report the running session to PlanAstro (status and a small picture of the latest frame).</summary>
         public bool ShareLiveStatus { get; set; } = true;
+        /// <summary>N.I.N.A. Live Monitoring controls: let the paired PlanAstro account control equipment from its phone. Off until the owner turns it on here.</summary>
+        public bool AllowControl { get; set; } = false;
         public List<SentTarget> Inbox { get; set; } = new();
     }
 

@@ -42,6 +42,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <TextBlock Grid.Row="0" Grid.Column="0" Margin="0,4" VerticalAlignment="Center" Text="This PC's name in PlanAstro" />
@@ -67,8 +68,15 @@
                           ToolTip="Sends status and a small picture of the latest frame to your PlanAstro account. Light frames never leave this PC."
                           IsChecked="{Binding ShareLiveStatus}" />
 
-                <TextBlock Grid.Row="5" Grid.Column="0" Margin="0,4" VerticalAlignment="Center" Text="PlanAstro address" />
-                <TextBox Grid.Row="5" Grid.Column="1" Width="320" Margin="0,4" HorizontalAlignment="Left"
+                <TextBlock Grid.Row="5" Grid.Column="0" Margin="0,4,12,4" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Text="Allow control from PlanAstro (guiding, camera cooling, filter wheel, focuser, mount home/park, start/stop sequence)" />
+                <CheckBox Grid.Row="5" Grid.Column="1" Margin="0,4" VerticalAlignment="Center" HorizontalAlignment="Left"
+                          ToolTip="Off by default. On: your PlanAstro account can control this PC's equipment from N.I.N.A. Live Monitoring. Equipment changes are refused while a sequence runs; Home and Park can wait for the frame in progress to be saved. Every command shows here as a notification."
+                          IsEnabled="{Binding ShareLiveStatus}"
+                          IsChecked="{Binding AllowControl}" />
+
+                <TextBlock Grid.Row="6" Grid.Column="0" Margin="0,4" VerticalAlignment="Center" Text="PlanAstro address" />
+                <TextBox Grid.Row="6" Grid.Column="1" Width="320" Margin="0,4" HorizontalAlignment="Left"
                          Text="{Binding BaseUrl}" ToolTip="Leave as https://planastro.com unless testing a preview build" />
             </Grid>
 
