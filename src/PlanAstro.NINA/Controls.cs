@@ -69,6 +69,8 @@ namespace PlanAstro.NINA {
         public bool Paused { get; set; }
         /// <summary>Equipment tab: connect and disconnect N.I.N.A.'s devices.</summary>
         internal Equipment Equipment { get; set; }
+        /// <summary>Resets the Advanced sequence (null when done, else why not).</summary>
+        internal Func<string> ResetSequence { get; set; }
 
         /// <summary>Called by the reporter when N.I.N.A. saves a frame.</summary>
         public void OnFrameSaved() { var t = frameSaved; frameSaved = new(TaskCreationOptions.RunContinuationsAsynchronously); t.TrySetResult(true); }
@@ -139,7 +141,9 @@ namespace PlanAstro.NINA {
                 case "sequence.start": {
                     if (running()) throw new RefusedException("A sequence is already running.");
                     Notify(Bool(c, "resume") ? "resuming the sequence" : "starting the sequence");
-                    _ = Task.Run(async () => { try { await sequence.StartAdvancedSequence(false); } catch (Exception ex) { Log.Error("PlanAstro: sequence start failed", ex); } });
+                    // true = skip N.I.N.A.'s pre-sequence checklist (the same as pressing OK on it), so a start
+                    // from PlanAstro doesn't wait on a dialog at the PC.
+                    _ = Task.Run(async () => { try { await sequence.StartAdvancedSequence(true); } catch (Exception ex) { Log.Error("PlanAstro: sequence start failed", ex); } });
                     await Task.Delay(1500, ct);
                     if (running()) Paused = false;
                     return running() ? (Bool(c, "resume") ? "Sequence resumed" : "Sequence started") : "Start sent to N.I.N.A. Check the sequence if it doesn't begin.";
@@ -149,6 +153,15 @@ namespace PlanAstro.NINA {
                     await StopSequence(id, true, ct, "pausing the sequence");
                     Paused = true;
                     return "Sequence paused. Resume carries on from where it stopped.";
+                }
+                case "sequence.reset": {
+                    if (running()) throw new RefusedException("A sequence is running. Stop it before resetting.");
+                    if (ResetSequence == null) throw new RefusedException("Not available.");
+                    Notify("resetting the sequence");
+                    var why = ResetSequence();
+                    if (why != null) throw new RefusedException(why);
+                    Paused = false;
+                    return "Sequence reset. Start runs it from the beginning.";
                 }
                 case "sequence.stop": {
                     Paused = false;
@@ -427,7 +440,7 @@ namespace PlanAstro.NINA {
             "guider.start" => "Start guiding", "guider.stop" => "Stop guiding",
             "filter.set" => "Change filter", "focuser.move" => "Move focuser", "focuser.step" => "Move focuser",
             "mount.home" => "Home", "mount.park" => "Park", "mount.unpark" => "Unpark", "mount.tracking" => "Tracking",
-            "camera.cool" => "Cool", "camera.warm" => "Warm up",
+            "camera.cool" => "Cool", "camera.warm" => "Warm up", "sequence.reset" => "Reset the sequence",
             "equipment.connect" => "Connect", "equipment.connectAll" => "Connect all", "equipment.disconnect" => "Disconnect", "equipment.disconnectAll" => "Disconnect all", _ => cmd
         };
         private static string Str(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

@@ -126,6 +126,26 @@ namespace PlanAstro.NINA {
         /// <summary>For Controls: is a sequence running, is the camera exposing, stop the sequence.</summary>
         internal bool SequenceRunning() => IsRunning();
         internal bool CameraExposing() => camWatch.Read().exposing;
+        /// <summary>
+        /// Resets the Advanced sequence so the next Start runs it from the beginning: what N.I.N.A.'s Reset
+        /// button does after "Do you want to reset the complete sequence run?" is answered Yes (the root
+        /// container's ResetAll). Returns null when done, or why it couldn't.
+        /// </summary>
+        internal string ResetSequence() {
+            try {
+                if (IsRunning()) return "A sequence is running. Stop it before resetting.";
+                var root = Get(Get(AdvancedVM(), "Sequencer"), "MainContainer");
+                var reset = root?.GetType().GetMethod("ResetAll", Type.EmptyTypes);
+                if (reset == null) return "There's no Advanced sequence loaded in N.I.N.A.";
+                var app = System.Windows.Application.Current;
+                if (app?.Dispatcher != null) app.Dispatcher.Invoke(() => reset.Invoke(root, null)); else reset.Invoke(root, null);
+                return null;
+            } catch (Exception ex) {
+                Log.Error("Live: reset sequence", ex);
+                return "N.I.N.A. couldn't reset the sequence: " + (ex.InnerException?.Message ?? ex.Message);
+            }
+        }
+
         internal void CancelSequence() {
             try { if (sequence != null && sequence.IsAdvancedSequenceRunning()) sequence.CancelAdvancedSequence(); } catch (Exception ex) { Log.Error("Live: cancel advanced sequence", ex); }
             try {
