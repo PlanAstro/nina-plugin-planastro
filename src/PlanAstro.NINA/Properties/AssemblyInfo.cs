@@ -12,8 +12,8 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCopyright("Copyright © 2026 PlanAstro")]
 
 // Major.Minor.Patch.Build
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.0.1")]
+[assembly: AssemblyFileVersion("1.2.0.1")]
 
 [assembly: AssemblyMetadata("MinimumApplicationVersion", "3.1.2.9001")]
 [assembly: AssemblyMetadata("License", "MIT")]
@@ -31,7 +31,7 @@ using System.Runtime.InteropServices;
 * Sent targets appear in the PlanAstro inbox on this plugin's page, with coordinates, rotation, mosaic and rig.
 * Open any target in the Framing Assistant with one click, or let the plugin open new arrivals automatically.
 * N.I.N.A. Live Monitoring: watch the running session in PlanAstro (the N.I.N.A. Live Monitoring button on the sky chart): the latest frame with pinch-to-zoom, the exposure countdown, the guiding graph, equipment status, a telescope model and where you are in the Simple or Advanced Sequencer. Works with Target Scheduler and other sequencer plugins. Turn it off on this page.
-* Optional remote control, off until you tick ""Allow control from PlanAstro"" on this page: start or stop the sequence, start or stop guiding, cool or warm the camera, change filter, move the focuser, and home, park or unpark the mount from your phone. Equipment changes are refused while a sequence runs; Home and Park can wait for the frame in progress to be saved; Stop everything stops the sequence and any slew at once. Every command shows here as a notification.
+* Remote control from your phone, on by default: start or stop the sequence, start or stop guiding, cool or warm the camera, change filter, move the focuser, and home, park or unpark the mount from your phone. Equipment changes are refused while a sequence runs; Home and Park can wait for the frame in progress to be saved; Stop everything stops the sequence and any slew at once. Every command shows here as a notification. To turn it off, untick ""Allow control from PlanAstro"" on this page (N.I.N.A. > Plugins > Installed > PlanAstro); N.I.N.A. Live Monitoring then stays view-only.
 
 The plugin only makes outgoing HTTPS requests to planastro.com. Light frames never leave this PC; N.I.N.A. Live Monitoring sends status and a small display copy of the latest frame. It opens no ports and stores its device token encrypted for your Windows user.")]
 

@@ -29,8 +29,10 @@ namespace PlanAstro.NINA {
         public bool UsePlanAstroRig { get; set; } = true;
         /// <summary>N.I.N.A. Live: report the running session to PlanAstro (status and a small picture of the latest frame).</summary>
         public bool ShareLiveStatus { get; set; } = true;
-        /// <summary>N.I.N.A. Live Monitoring controls: let the paired PlanAstro account control equipment from its phone. Off until the owner turns it on here.</summary>
-        public bool AllowControl { get; set; } = false;
+        /// <summary>N.I.N.A. Live Monitoring controls: let the paired PlanAstro account control equipment from its phone. On by default; the owner can turn it off here.</summary>
+        public bool AllowControl { get; set; } = true;
+        /// <summary>1 once the on-by-default setting of 1.2.0.1 has been applied (1.2.0.0 saved it as off).</summary>
+        public int ControlDefaultVersion { get; set; }
         public List<SentTarget> Inbox { get; set; } = new();
     }
 
@@ -48,7 +50,14 @@ namespace PlanAstro.NINA {
         public static PluginSettings Load() {
             try {
                 if (File.Exists(FilePath)) {
-                    return JsonSerializer.Deserialize<PluginSettings>(File.ReadAllText(FilePath), Json) ?? new PluginSettings();
+                    var s = JsonSerializer.Deserialize<PluginSettings>(File.ReadAllText(FilePath), Json) ?? new PluginSettings();
+                    if (s.ControlDefaultVersion < 1) {
+                        // 1.2.0.0 shipped with control off and saved that; 1.2.0.1 makes it on by default.
+                        s.AllowControl = true;
+                        s.ControlDefaultVersion = 1;
+                        Save(s);
+                    }
+                    return s;
                 }
             } catch (Exception ex) {
                 Log.Error("Could not read PlanAstro settings; starting fresh", ex);
