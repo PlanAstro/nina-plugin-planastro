@@ -31,7 +31,7 @@ namespace PlanAstro.NINA {
         public bool ShareLiveStatus { get; set; } = true;
         /// <summary>N.I.N.A. Live Monitoring controls: let the paired PlanAstro account control equipment from its phone. On by default; the owner can turn it off here.</summary>
         public bool AllowControl { get; set; } = true;
-        /// <summary>1 once the on-by-default setting of 1.2.0.1 has been applied (1.2.0.0 saved it as off).</summary>
+        /// <summary>1 once the on-by-default setting has been applied (an early test build of 1.2 saved it as off).</summary>
         public int ControlDefaultVersion { get; set; }
         public List<SentTarget> Inbox { get; set; } = new();
     }
@@ -52,7 +52,7 @@ namespace PlanAstro.NINA {
                 if (File.Exists(FilePath)) {
                     var s = JsonSerializer.Deserialize<PluginSettings>(File.ReadAllText(FilePath), Json) ?? new PluginSettings();
                     if (s.ControlDefaultVersion < 1) {
-                        // 1.2.0.0 shipped with control off and saved that; 1.2.0.1 makes it on by default.
+                        // An early test build of 1.2 saved control as off; 1.2 makes it on by default.
                         s.AllowControl = true;
                         s.ControlDefaultVersion = 1;
                         Save(s);
