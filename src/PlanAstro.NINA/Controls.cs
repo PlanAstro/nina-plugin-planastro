@@ -45,6 +45,9 @@ namespace PlanAstro.NINA {
         private CancellationTokenSource current = new();
         // The command running now (to say what a queued command is waiting for).
         private volatile string runningCmd;
+        // When each queued command arrived: one that waited too long is skipped, not run late.
+        private readonly Dictionary<string, DateTime> received = new();
+        private static readonly TimeSpan MaxQueueWait = TimeSpan.FromSeconds(60);
         private TaskCompletionSource<bool> frameSaved = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private volatile bool busy;
 
@@ -90,6 +93,7 @@ namespace PlanAstro.NINA {
                 if (cmd == "camera.stop") { StopTemperatureChange(id); continue; }
                 var ahead = runningCmd;
                 if (busy && ahead != null) Ack(id, "waiting", $"Queued: waiting for \"{Label(ahead)}\" to finish");
+                lock (received) received[id] = DateTime.UtcNow;
                 queue.Enqueue(c.Clone());
                 signal.Release();
             }
@@ -102,6 +106,12 @@ namespace PlanAstro.NINA {
                 if (!queue.TryDequeue(out var c)) continue;
                 busy = true;
                 var id = Str(c, "id"); var cmd = Str(c, "cmd");
+                DateTime got; lock (received) { if (!received.Remove(id, out got)) got = DateTime.UtcNow; }
+                if (DateTime.UtcNow - got > MaxQueueWait) {
+                    Ack(id, "failed", "Skipped: it waited over a minute behind another command. Send it again if you still want it.");
+                    busy = false;
+                    continue;
+                }
                 try {
                     using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, current.Token);
                     runningCmd = cmd;
