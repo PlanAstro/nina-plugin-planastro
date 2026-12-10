@@ -42,7 +42,8 @@ namespace PlanAstro.NINA {
         [ImportingConstructor]
         public PlanAstroPlugin(IProfileService profileService, IFramingAssistantVM framing, IApplicationMediator application,
             ICameraMediator camera, IGuiderMediator guider, ITelescopeMediator telescope, IFilterWheelMediator filterWheel,
-            IFocuserMediator focuser, ISafetyMonitorMediator safety, IImageSaveMediator imageSave, ISequenceMediator sequence) {
+            IFocuserMediator focuser, ISafetyMonitorMediator safety, IImageSaveMediator imageSave, ISequenceMediator sequence,
+            IRotatorMediator rotator, ISwitchMediator switchHub, IFlatDeviceMediator flatDevice, IWeatherDataMediator weather, IDomeMediator dome) {
             this.profileService = profileService;
             this.framing = framing;
             this.application = application;
@@ -68,6 +69,9 @@ namespace PlanAstro.NINA {
             controls = new Controls(() => settings.ShareLiveStatus && settings.AllowControl, live.SequenceRunning, live.CameraExposing, live.CancelSequence,
                 camera, guider, telescope, filterWheel, focuser, sequence, profileService);
             live.Controls = controls;
+            var equipment = new Equipment(profileService, camera, filterWheel, focuser, rotator, telescope, guider, switchHub, flatDevice, weather, dome, safety);
+            live.Equipment = equipment;
+            controls.Equipment = equipment;
             _ = Task.Run(() => controls.Loop(stop.Token));
             _ = Task.Run(() => live.Loop(() => IsPaired, stop.Token));
         }

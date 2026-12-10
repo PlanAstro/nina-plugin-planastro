@@ -67,6 +67,8 @@ namespace PlanAstro.NINA {
         /// first unfinished one, as it does after Stop in N.I.N.A.
         /// </summary>
         public bool Paused { get; set; }
+        /// <summary>Equipment tab: connect and disconnect N.I.N.A.'s devices.</summary>
+        internal Equipment Equipment { get; set; }
 
         /// <summary>Called by the reporter when N.I.N.A. saves a frame.</summary>
         public void OnFrameSaved() { var t = frameSaved; frameSaved = new(TaskCreationOptions.RunContinuationsAsynchronously); t.TrySetResult(true); }
@@ -234,6 +236,38 @@ namespace PlanAstro.NINA {
                     var ok = await telescope.UnparkTelescope(progress, ct);
                     return ok ? "Mount unparked" : "Unpark didn't finish";
                 }
+                case "equipment.connect": {
+                    var key = Str(c, "device");
+                    if (Equipment == null || !Equipment.IsKey(key)) throw new RefusedException("Unknown device.");
+                    Notify($"connecting the {Equipment.LabelOf(key).ToLowerInvariant()}");
+                    Ack(id, "waiting", $"Connecting the {Equipment.LabelOf(key).ToLowerInvariant()}");
+                    return await Equipment.Connect(key, ct);
+                }
+                case "equipment.connectAll": {
+                    if (Equipment == null) throw new RefusedException("Not available.");
+                    Notify("connecting all equipment");
+                    return await Equipment.ConnectAll(msg => Ack(id, "waiting", msg), ct);
+                }
+                case "equipment.disconnect": {
+                    var key = Str(c, "device");
+                    if (Equipment == null || !Equipment.IsKey(key)) throw new RefusedException("Unknown device.");
+                    if (running()) throw new RefusedException("A sequence is running. Stop it before disconnecting equipment.");
+                    Notify($"disconnecting the {Equipment.LabelOf(key).ToLowerInvariant()}");
+                    return await Equipment.Disconnect(key);
+                }
+                case "equipment.disconnectAll": {
+                    if (Equipment == null) throw new RefusedException("Not available.");
+                    if (running()) throw new RefusedException("A sequence is running. Stop it before disconnecting equipment.");
+                    if (Bool(c, "warmFirst") && camera.GetInfo()?.Connected == true) {
+                        Notify("warming the camera, then disconnecting all equipment");
+                        StartTemperatureChange(id, "camera.warm", "Warming the camera, then disconnecting all equipment",
+                            async tok => { var ok = await camera.WarmCamera(TimeSpan.FromMinutes(10), new Progress<global::NINA.Core.Model.ApplicationStatus>(), tok); await Equipment.DisconnectAll(); return true; },
+                            "Camera warmed up; all equipment disconnected", "Warm-up didn't finish");
+                        throw new AckedLaterException();
+                    }
+                    Notify("disconnecting all equipment");
+                    return await Equipment.DisconnectAll();
+                }
                 case "mount.tracking": {
                     var on = Bool(c, "on");
                     if (!on) await FrameGuard(id, ct);
@@ -365,12 +399,13 @@ namespace PlanAstro.NINA {
             "guider.start" => "Start guiding", "guider.stop" => "Stop guiding",
             "filter.set" => "Change filter", "focuser.move" => "Move focuser", "focuser.step" => "Move focuser",
             "mount.home" => "Home", "mount.park" => "Park", "mount.unpark" => "Unpark", "mount.tracking" => "Tracking",
-            "camera.cool" => "Cool", "camera.warm" => "Warm up", _ => cmd
+            "camera.cool" => "Cool", "camera.warm" => "Warm up",
+            "equipment.connect" => "Connect", "equipment.connectAll" => "Connect all", "equipment.disconnect" => "Disconnect", "equipment.disconnectAll" => "Disconnect all", _ => cmd
         };
         private static string Str(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         private static bool Bool(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.True;
         private static double? Num(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
 
-        private sealed class RefusedException : Exception { public RefusedException(string m) : base(m) { } }
+        internal sealed class RefusedException : Exception { public RefusedException(string m) : base(m) { } }
     }
 }

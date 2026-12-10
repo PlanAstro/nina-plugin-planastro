@@ -62,6 +62,7 @@ namespace PlanAstro.NINA {
         private readonly Func<bool> allowControls;
         private readonly string version;
         internal Controls Controls { get; set; }
+        internal Equipment Equipment { get; set; }
         private readonly List<double[]> guideSteps = new();   // last guide steps [RA, Dec], arcsec (px if unknown)
         private bool? guiding;
 
@@ -204,6 +205,8 @@ namespace PlanAstro.NINA {
                 ["plugin"] = version,
                 // 1 = this PC takes control commands (the owner allowed it in the plugin options).
                 ["controls"] = allowControls() ? 1 : 0,
+                // Equipment tab: N.I.N.A.'s eleven devices, connected or not.
+                ["equipment"] = Equipment?.Snapshot(),
                 ["state"] = running ? "running" : Controls?.Paused == true ? "paused" : (tree != null && (string)tree["s"] == "failed" ? "error" : "idle"),
             };
             if (step != null) {
