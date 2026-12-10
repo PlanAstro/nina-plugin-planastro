@@ -14,7 +14,8 @@ namespace PlanAstro.NINA {
     /// <summary>
     /// N.I.N.A. Live Monitoring controls: runs commands sent from the owner's PlanAstro account.
     ///
-    /// Off unless "Allow control from PlanAstro" is ticked in the plugin options on this PC.
+    /// On by default; off when "Allow control from PlanAstro" is unticked in the plugin options on this PC
+    /// (N.I.N.A. → Plugins → Installed → PlanAstro).
     /// Commands arrive in the replies to live reports, run one at a time, and their results go back
     /// in later reports (waiting / done / failed). Rules that protect the session:
     ///  - While a sequence runs, nothing that would change the frame is allowed (guiding, cooling,

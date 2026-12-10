@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0.1 (2026-12-10)
+
+- "Allow control from PlanAstro" is now **on by default**, including for PCs that installed 1.2.0.0. To turn remote control off, untick it in N.I.N.A. → Plugins → Installed → PlanAstro; N.I.N.A. Live Monitoring then stays view-only. Commands from the app still need the panel unlocked, safety rules still run on this PC, and every command still shows as a notification.
+
 ## 1.2.0.0 (2026-12-10)
 
 - Remote control from N.I.N.A. Live Monitoring in PlanAstro, **off until you tick "Allow control from PlanAstro"** on the plugin page: start or stop the sequence, start or stop guiding, cool the camera to a temperature or warm it up (the cooler turns off after warming), move the filter wheel, move the focuser (by steps or to a position), home, park or unpark the mount, and turn tracking on or off.

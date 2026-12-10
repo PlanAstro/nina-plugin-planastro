@@ -71,7 +71,7 @@
                 <TextBlock Grid.Row="5" Grid.Column="0" Margin="0,4,12,4" VerticalAlignment="Center" TextWrapping="Wrap"
                            Text="Allow control from PlanAstro (guiding, camera cooling, filter wheel, focuser, mount home/park, start/stop sequence)" />
                 <CheckBox Grid.Row="5" Grid.Column="1" Margin="0,4" VerticalAlignment="Center" HorizontalAlignment="Left"
-                          ToolTip="Off by default. On: your PlanAstro account can control this PC's equipment from N.I.N.A. Live Monitoring. Equipment changes are refused while a sequence runs; Home and Park can wait for the frame in progress to be saved. Every command shows here as a notification."
+                          ToolTip="On by default: your PlanAstro account can control this PC's equipment from N.I.N.A. Live Monitoring. Untick to make N.I.N.A. Live Monitoring view-only. Equipment changes are refused while a sequence runs; Home and Park can wait for the frame in progress to be saved. Every command shows here as a notification."
                           IsEnabled="{Binding ShareLiveStatus}"
                           IsChecked="{Binding AllowControl}" />
 
