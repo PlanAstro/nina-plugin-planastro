@@ -2,15 +2,9 @@
 
 ## 1.2.0.2 (2026-12-10)
 
-- Pause and Resume from N.I.N.A. Live Monitoring. Pause lets the frame in progress finish and be saved, then stops the sequence; PlanAstro shows it as paused. Resume starts it again, and N.I.N.A. carries on from the first unfinished instruction (N.I.N.A. has no pause of its own; this is the same as Stop, then Start, in N.I.N.A.). Starting the sequence in N.I.N.A. also clears the paused state.
-
-## 1.2.0.1 (2026-12-10)
-
-- "Allow control from PlanAstro" is now **on by default**, including for PCs that installed 1.2.0.0. To turn remote control off, untick it in N.I.N.A. → Plugins → Installed → PlanAstro; N.I.N.A. Live Monitoring then stays view-only. Commands from the app still need the panel unlocked, safety rules still run on this PC, and every command still shows as a notification.
-
-## 1.2.0.0 (2026-12-10)
-
-- Remote control from N.I.N.A. Live Monitoring in PlanAstro, **off until you tick "Allow control from PlanAstro"** on the plugin page: start or stop the sequence, start or stop guiding, cool the camera to a temperature or warm it up (the cooler turns off after warming), move the filter wheel, move the focuser (by steps or to a position), home, park or unpark the mount, and turn tracking on or off.
+- Remote control from N.I.N.A. Live Monitoring in PlanAstro, **on by default**: start, pause, resume or stop the sequence, start or stop guiding, cool the camera to a temperature or warm it up (the cooler turns off after warming), move the filter wheel, move the focuser (by steps or to a position), home, park or unpark the mount, and turn tracking on or off. To turn it off, untick "Allow control from PlanAstro" in N.I.N.A. → Plugins → Installed → PlanAstro; N.I.N.A. Live Monitoring then stays view-only.
+- Pause lets the frame in progress finish and be saved, then stops the sequence; PlanAstro shows it as paused. Resume starts it again, and N.I.N.A. carries on from the first unfinished instruction (N.I.N.A. has no pause of its own; this is the same as Stop, then Start, in N.I.N.A.).
+- In PlanAstro, controls are locked until you unlock them, and stay unlocked until you lock them again. Starting, stopping, Home, Park and similar actions ask for confirmation first.
 - Safety rules run on this PC, where N.I.N.A.'s state is known: while a sequence runs, nothing that would change the frame is allowed (stop the sequence first); with no sequence but the camera exposing, changes wait for the exposure to end; Home and Park can wait for the frame in progress to be saved, then stop the sequence; Stop everything cancels anything waiting and stops the sequence and any slew at once. Commands not picked up within 30 s expire in PlanAstro.
 - Every command shows in N.I.N.A. as a notification ("PlanAstro (from your phone): …") and in the log, and its result (done, waiting, failed and why) is shown in PlanAstro.
 - More in N.I.N.A. Live Monitoring: the guiding graph (last 100 steps while the panel is open), the filter wheel's filter list, mount azimuth for the telescope model, cooler and focuser state, and the plugin version (Connect NINA now shows the version each PC runs).
