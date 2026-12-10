@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0.3 (2026-12-10)
+## 1.2.0.2 (2026-12-10)
 
 - Remote control from N.I.N.A. Live Monitoring in PlanAstro, **on by default**: start, pause, resume or stop the sequence, start or stop guiding, cool the camera to a temperature or warm it up (the cooler turns off after warming), or stop cooling or warming part-way (the sensor then holds its current temperature, as with Cancel in N.I.N.A.), move the filter wheel, move the focuser (by steps or to a position), home, park or unpark the mount, and turn tracking on or off. To turn it off, untick "Allow control from PlanAstro" in N.I.N.A. → Plugins → Installed → PlanAstro; N.I.N.A. Live Monitoring then stays view-only.
 - Pause lets the frame in progress finish and be saved, then stops the sequence; PlanAstro shows it as paused. Resume starts it again, and N.I.N.A. carries on from the first unfinished instruction (N.I.N.A. has no pause of its own; this is the same as Stop, then Start, in N.I.N.A.).
