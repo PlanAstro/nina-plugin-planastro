@@ -363,7 +363,6 @@ namespace PlanAstro.NINA {
                 try { tempCts.Cancel(); } catch { }
             }
         }
-        }
 
         private void StartTemperatureChange(string id, string cmd, string waiting, Func<CancellationToken, Task<bool>> run, string doneMsg, string notDoneMsg) {
             CancelTemperatureChange("Replaced by a newer temperature command");
