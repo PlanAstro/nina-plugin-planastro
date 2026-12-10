@@ -56,6 +56,12 @@ namespace PlanAstro.NINA {
 
         /// <summary>True while a command is queued or running, so the reporter keeps reporting quickly.</summary>
         public bool Active => busy || !queue.IsEmpty || !acks.IsEmpty;
+        /// <summary>
+        /// True after "Pause" from PlanAstro stopped the sequence, until it runs again. N.I.N.A. has no
+        /// sequence pause: finished instructions stay finished, so Start (Resume) carries on from the
+        /// first unfinished one, as it does after Stop in N.I.N.A.
+        /// </summary>
+        public bool Paused { get; set; }
 
         /// <summary>Called by the reporter when N.I.N.A. saves a frame.</summary>
         public void OnFrameSaved() { var t = frameSaved; frameSaved = new(TaskCreationOptions.RunContinuationsAsynchronously); t.TrySetResult(true); }
@@ -112,12 +118,20 @@ namespace PlanAstro.NINA {
             switch (cmd) {
                 case "sequence.start": {
                     if (running()) throw new RefusedException("A sequence is already running.");
-                    Notify("starting the sequence");
+                    Notify(Bool(c, "resume") ? "resuming the sequence" : "starting the sequence");
                     _ = Task.Run(async () => { try { await sequence.StartAdvancedSequence(false); } catch (Exception ex) { Log.Error("PlanAstro: sequence start failed", ex); } });
                     await Task.Delay(1500, ct);
-                    return running() ? "Sequence started" : "Start sent to N.I.N.A. Check the sequence if it doesn't begin.";
+                    if (running()) Paused = false;
+                    return running() ? (Bool(c, "resume") ? "Sequence resumed" : "Sequence started") : "Start sent to N.I.N.A. Check the sequence if it doesn't begin.";
+                }
+                case "sequence.pause": {
+                    if (!running()) return Paused ? "The sequence is already paused" : "No sequence was running";
+                    await StopSequence(id, true, ct, "pausing the sequence");
+                    Paused = true;
+                    return "Sequence paused. Resume carries on from where it stopped.";
                 }
                 case "sequence.stop": {
+                    Paused = false;
                     if (!running()) return "No sequence was running";
                     await StopSequence(id, Bool(c, "afterFrame"), ct);
                     return "Sequence stopped";
@@ -222,7 +236,7 @@ namespace PlanAstro.NINA {
             }
         }
 
-        private async Task StopSequence(string id, bool afterFrame, CancellationToken ct) {
+        private async Task StopSequence(string id, bool afterFrame, CancellationToken ct, string what = "stopping the sequence") {
             if (afterFrame && exposing()) {
                 Ack(id, "waiting", "Waiting for the frame in progress to be saved");
                 var saved = frameSaved.Task;
@@ -230,7 +244,7 @@ namespace PlanAstro.NINA {
                 ct.ThrowIfCancellationRequested();
                 if (done != saved) throw new RefusedException("The frame wasn't saved within 2 hours.");
             }
-            Notify("stopping the sequence");
+            Notify(what);
             cancelSequence();
             var until = DateTime.UtcNow.AddSeconds(90);
             while (running()) {
@@ -248,6 +262,7 @@ namespace PlanAstro.NINA {
                 // Cancel whatever is waiting or running, then stop the sequence and the mount.
                 var old = current; current = new CancellationTokenSource(); try { old.Cancel(); } catch { }
                 while (queue.TryDequeue(out var q)) { var qid = Str(q, "id"); if (qid != null) Ack(qid, "failed", "Cancelled by Stop everything"); }
+                Paused = false;
                 Notify("stop everything: stopping the sequence and the mount");
                 try { cancelSequence(); } catch (Exception ex) { Log.Error("PlanAstro: stop sequence", ex); }
                 try { telescope.StopSlew(); } catch (Exception ex) { Log.Error("PlanAstro: stop slew", ex); }
