@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0.0 (unreleased)
+## 1.2.0.0 (2026-12-10)
 
 - Remote control from N.I.N.A. Live Monitoring in PlanAstro, **off until you tick "Allow control from PlanAstro"** on the plugin page: start or stop the sequence, start or stop guiding, cool the camera to a temperature or warm it up (the cooler turns off after warming), move the filter wheel, move the focuser (by steps or to a position), home, park or unpark the mount, and turn tracking on or off.
 - Safety rules run on this PC, where N.I.N.A.'s state is known: while a sequence runs, nothing that would change the frame is allowed (stop the sequence first); with no sequence but the camera exposing, changes wait for the exposure to end; Home and Park can wait for the frame in progress to be saved, then stop the sequence; Stop everything cancels anything waiting and stops the sequence and any slew at once. Commands not picked up within 30 s expire in PlanAstro.
