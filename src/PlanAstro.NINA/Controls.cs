@@ -75,7 +75,7 @@ namespace PlanAstro.NINA {
                 var id = Str(c, "id"); var cmd = Str(c, "cmd");
                 if (id == null || cmd == null) continue;
                 lock (seen) { if (!seen.Add(id)) continue; if (seen.Count > 500) seen.Clear(); }
-                if (!allowed()) { Ack(id, "failed", "Control from PlanAstro is off on this PC. Turn it on in N.I.N.A. → Options → Plugins → PlanAstro."); continue; }
+                if (!allowed()) { Ack(id, "failed", "Control from PlanAstro is off on this PC. Turn it on in N.I.N.A. → Plugins → Installed → PlanAstro."); continue; }
                 if (cmd == "controls.ping") { Ack(id, "done", null); continue; }
                 if (cmd == "stop.all") { _ = Task.Run(() => StopEverything(id)); continue; }
                 queue.Enqueue(c.Clone());
