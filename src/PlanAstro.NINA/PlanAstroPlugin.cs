@@ -72,6 +72,7 @@ namespace PlanAstro.NINA {
             var equipment = new Equipment(profileService, camera, filterWheel, focuser, rotator, telescope, guider, switchHub, flatDevice, weather, dome, safety);
             live.Equipment = equipment;
             controls.Equipment = equipment;
+            controls.ResetSequence = live.ResetSequence;
             _ = Task.Run(() => controls.Loop(stop.Token));
             _ = Task.Run(() => live.Loop(() => IsPaired, stop.Token));
         }
