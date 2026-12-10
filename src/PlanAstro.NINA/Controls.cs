@@ -323,9 +323,28 @@ namespace PlanAstro.NINA {
                 Ack(id, "done", "The camera wasn't cooling or warming");
                 return;
             }
-            Notify(running == "camera.cool" ? "stopping cooling" : "stopping the warm-up");
-            CancelTemperatureChange(running == "camera.cool" ? "Cooling stopped; holding the current temperature" : "Warm-up stopped; holding the current temperature");
-            Ack(id, "done", running == "camera.cool" ? "Cooling stopped. The sensor holds its current temperature." : "Warm-up stopped. The sensor holds its current temperature with the cooler on.");
+            Notify(running == "camera.cool" ? "stopping cooling and turning the cooler off" : "stopping the warm-up and turning the cooler off");
+            Ack(id, "waiting", running == "camera.cool" ? "Stopping cooling" : "Stopping the warm-up");
+            // Stop means stop: the ramp ends and the cooler turns off (reported when it has).
+            CancelTemperatureChange(running == "camera.cool" ? "Cooling stopped" : "Warm-up stopped", coolerOff: true, stopId: id);
+        }
+
+        /// <summary>
+        /// Turns the camera's cooler off, as N.I.N.A.'s cooler switch does. The camera mediator has no
+        /// call for this, so it goes through the camera view model that the mediator hands commands to.
+        /// </summary>
+        private bool TurnCoolerOff() {
+            try {
+                for (var t = camera.GetType(); t != null; t = t.BaseType) {
+                    var f = t.GetField("handler", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                    if (f == null) continue;
+                    if (f.GetValue(camera) is global::NINA.Equipment.Interfaces.ViewModel.ICameraVM vm) { vm.SetCooler(false); return true; }
+                    break;
+                }
+            } catch (Exception ex) {
+                Log.Error("PlanAstro: turn the cooler off", ex);
+            }
+            return false;
         }
 
         // Cooling and warming take minutes, so they run beside the command queue: guiding, the
@@ -334,11 +353,13 @@ namespace PlanAstro.NINA {
         private CancellationTokenSource tempCts;
         private volatile string tempCmd;
         private volatile string tempStoppedAs;
+        private volatile bool tempCoolerOff;
+        private volatile string tempStopId;
 
-        private void CancelTemperatureChange(string why) {
+        private void CancelTemperatureChange(string why, bool coolerOff = false, string stopId = null) {
             lock (tempLock) {
-                if (tempCts == null) return;
-                tempStoppedAs = why;
+                if (tempCts == null) { if (stopId != null) Ack(stopId, "done", "The camera wasn't cooling or warming"); return; }
+                tempStoppedAs = why; tempCoolerOff = coolerOff; tempStopId = stopId;
                 try { tempCts.Cancel(); } catch { }
             }
         }
@@ -346,7 +367,7 @@ namespace PlanAstro.NINA {
         private void StartTemperatureChange(string id, string cmd, string waiting, Func<CancellationToken, Task<bool>> run, string doneMsg, string notDoneMsg) {
             CancelTemperatureChange("Replaced by a newer temperature command");
             CancellationTokenSource cts;
-            lock (tempLock) { cts = tempCts = new CancellationTokenSource(); tempCmd = cmd; tempStoppedAs = null; }
+            lock (tempLock) { cts = tempCts = new CancellationTokenSource(); tempCmd = cmd; tempStoppedAs = null; tempCoolerOff = false; tempStopId = null; }
             Ack(id, "waiting", waiting);
             _ = Task.Run(async () => {
                 try {
@@ -354,7 +375,14 @@ namespace PlanAstro.NINA {
                     Ack(id, ok ? "done" : "failed", ok ? doneMsg : notDoneMsg);
                     Log.Info($"PlanAstro control {cmd}: {(ok ? doneMsg : notDoneMsg)}");
                 } catch (OperationCanceledException) {
-                    Ack(id, "done", tempStoppedAs ?? "Stopped");
+                    var why = tempStoppedAs ?? "Stopped";
+                    if (tempCoolerOff) {
+                        // N.I.N.A. has just set the setpoint to the current temperature; now switch the cooler off.
+                        var off = TurnCoolerOff();
+                        var msg = off ? why + " and the cooler is off." : why + ", but the cooler couldn't be turned off from here. Turn it off in N.I.N.A.";
+                        Ack(id, "done", msg);
+                        if (tempStopId != null) Ack(tempStopId, off ? "done" : "failed", msg);
+                    } else Ack(id, "done", why);
                 } catch (Exception ex) {
                     Log.Error($"PlanAstro control {cmd} failed", ex);
                     Ack(id, "failed", Short("N.I.N.A.: " + ex.Message));
@@ -374,7 +402,7 @@ namespace PlanAstro.NINA {
                 var old = current; current = new CancellationTokenSource(); try { old.Cancel(); } catch { }
                 while (queue.TryDequeue(out var q)) { var qid = Str(q, "id"); if (qid != null) Ack(qid, "failed", "Cancelled by Stop everything"); }
                 Paused = false;
-                CancelTemperatureChange("Stopped by Stop everything; holding the current temperature");
+                CancelTemperatureChange("Stopped by Stop everything", coolerOff: true);
                 Notify("stop everything: stopping the sequence and the mount");
                 try { cancelSequence(); } catch (Exception ex) { Log.Error("PlanAstro: stop sequence", ex); }
                 try { telescope.StopSlew(); } catch (Exception ex) { Log.Error("PlanAstro: stop slew", ex); }
