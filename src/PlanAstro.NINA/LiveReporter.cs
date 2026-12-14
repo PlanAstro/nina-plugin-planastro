@@ -90,8 +90,8 @@ namespace PlanAstro.NINA {
             try {
                 if (guider != null) {
                     guider.GuideEvent += OnGuideStep;
-                    guider.GuidingStarted += (_, _) => { guiding = true; return Task.CompletedTask; };
-                    guider.GuidingStopped += (_, _) => { guiding = false; return Task.CompletedTask; };
+                    guider.GuidingStarted += (_, _) => { guiding = true; AddLog("Guiding started"); return Task.CompletedTask; };
+                    guider.GuidingStopped += (_, _) => { guiding = false; AddLog("Guiding stopped" + GuideRms()); return Task.CompletedTask; };
                 }
             } catch (Exception ex) { Log.Error("Live: could not watch guiding", ex); }
             try {
@@ -100,6 +100,7 @@ namespace PlanAstro.NINA {
                     sequence.SequenceFinished += (_, _) => { AddLog("Sequence finished"); return Task.CompletedTask; };
                 }
             } catch (Exception ex) { Log.Error("Live: could not watch the sequence", ex); }
+            global::PlanAstro.NINA.Controls.Activity = what => AddLog("From PlanAstro: " + what);
         }
 
         public void Detach() {
@@ -238,6 +239,7 @@ namespace PlanAstro.NINA {
             }
             var target = RunningTarget(tree);
             if (target != null) status["target"] = target;
+            NoteSequence(target?["name"] as string, step != null && running ? Activity(step) : null);
             // null clears the sequence in PlanAstro when none is loaded any more.
             status["sequence"] = tree != null ? new Dictionary<string, object> { ["mode"] = mode, ["name"] = name, ["tree"] = tree } : null;
 
@@ -579,8 +581,123 @@ namespace PlanAstro.NINA {
         private void AddLog(string text) {
             lock (gate) {
                 log.Insert(0, new Dictionary<string, object> { ["t"] = Iso(DateTime.UtcNow), ["text"] = Trim(text, 160) });
-                if (log.Count > 20) log.RemoveRange(20, log.Count - 20);
+                if (log.Count > 30) log.RemoveRange(30, log.Count - 30);
             }
+        }
+
+        // ---------- activity timeline ----------
+        // "Recent activity" in PlanAstro: what happened in the session, newest first. Frames, sequence start and
+        // finish and guiding come from N.I.N.A.'s events; the rest is noticed by comparing the equipment every 3 s.
+        // Nothing is logged for the state found at start-up, only for changes after it.
+
+        private sealed class Seen {
+            public bool? camConn, cooler, atTemp, mountConn, tracking, parked, home, guiderConn, fwConn, focConn, safetyConn, safe;
+            public string pier, filter, target, step;
+            public int? focPos, focLogged;
+            public int focStill;
+        }
+        private readonly Seen seen = new();
+        private bool seenReady;
+
+        /// <summary>Runs until cancelled: notices equipment changes for the activity timeline.</summary>
+        public async Task Watch(CancellationToken ct) {
+            try { await Task.Delay(TimeSpan.FromSeconds(10), ct); } catch (OperationCanceledException) { return; }
+            while (!ct.IsCancellationRequested) {
+                try { if (enabled()) WatchOnce(); } catch (Exception ex) { Log.Error("Live: activity timeline", ex); }
+                try { await Task.Delay(TimeSpan.FromSeconds(3), ct); } catch (OperationCanceledException) { return; }
+            }
+        }
+
+        private void WatchOnce() {
+            var log0 = seenReady;
+            void Flag(ref bool? last, bool? now, string on, string off) {
+                if (now == null) return;
+                if (log0 && last != null && last != now) { var t = now.Value ? on : off; if (t != null) AddLog(t); }
+                last = now;
+            }
+
+            Try(() => {
+                var c = camera?.GetInfo();
+                if (c == null) return;
+                Flag(ref seen.camConn, c.Connected, "Camera connected", "Camera disconnected");
+                if (!c.Connected) return;
+                Flag(ref seen.cooler, c.CoolerOn, "Cooler on", "Cooler off");
+                bool? atTemp = c.CoolerOn && c.CanSetTemperature && !double.IsNaN(c.Temperature) && !double.IsNaN(c.TemperatureSetPoint)
+                    ? Math.Abs(c.Temperature - c.TemperatureSetPoint) <= 0.5 : false;
+                Flag(ref seen.atTemp, atTemp, $"Camera reached {c.TemperatureSetPoint.ToString("0.#", CultureInfo.InvariantCulture)} °C", null);
+            });
+            Try(() => {
+                var t = telescope?.GetInfo();
+                if (t == null) return;
+                Flag(ref seen.mountConn, t.Connected, "Mount connected", "Mount disconnected");
+                if (!t.Connected) return;
+                Flag(ref seen.parked, t.AtPark, "Mount parked", "Mount unparked");
+                Flag(ref seen.home, t.AtHome, "Mount at home", null);
+                Flag(ref seen.tracking, t.TrackingEnabled, "Tracking on", "Tracking off");
+                var pier = t.SideOfPier.ToString().Replace("pier", "");
+                if (pier is "East" or "West") {
+                    if (log0 && seen.pier != null && seen.pier != pier) AddLog($"Meridian flip · pier side {pier}");
+                    seen.pier = pier;
+                }
+            });
+            Try(() => {
+                var g = guider?.GetInfo();
+                if (g != null) Flag(ref seen.guiderConn, g.Connected, "Guider connected", "Guider disconnected");
+            });
+            Try(() => {
+                var f = filterWheel?.GetInfo();
+                if (f == null) return;
+                Flag(ref seen.fwConn, f.Connected, "Filter wheel connected", "Filter wheel disconnected");
+                if (!f.Connected || f.IsMoving) return;
+                var name = Trim(f.SelectedFilter?.Name, 40);
+                if (string.IsNullOrEmpty(name)) return;
+                if (log0 && seen.filter != null && seen.filter != name) AddLog($"Filter changed to {name}");
+                seen.filter = name;
+            });
+            Try(() => {
+                var f = focuser?.GetInfo();
+                if (f == null) return;
+                Flag(ref seen.focConn, f.Connected, "Focuser connected", "Focuser disconnected");
+                if (!f.Connected) return;
+                // One entry once the focuser has settled (12 s still), so an autofocus run is one line, not twenty.
+                if (f.IsMoving || seen.focPos != f.Position) { seen.focPos = f.Position; seen.focStill = 0; return; }
+                if (++seen.focStill < 4) return;
+                if (seen.focLogged == null) { seen.focLogged = f.Position; return; }
+                if (seen.focLogged != f.Position) {
+                    var d = f.Position - seen.focLogged.Value;
+                    AddLog($"Focuser at {f.Position.ToString("N0", CultureInfo.InvariantCulture)} ({(d > 0 ? "+" : "−")}{Math.Abs(d).ToString("N0", CultureInfo.InvariantCulture)})");
+                    seen.focLogged = f.Position;
+                }
+            });
+            Try(() => {
+                var sm = safety?.GetInfo();
+                if (sm == null) return;
+                Flag(ref seen.safetyConn, sm.Connected, "Safety monitor connected", "Safety monitor disconnected");
+                if (sm.Connected) Flag(ref seen.safe, sm.IsSafe, "Safety: safe", "Safety: unsafe");
+            });
+            seenReady = true;
+        }
+
+        /// <summary>From each report: a new target, and steps worth a line (autofocus, centering, meridian flip…).</summary>
+        private void NoteSequence(string target, string activity) {
+            lock (seen) {
+                if (!string.IsNullOrEmpty(target) && target != seen.target) {
+                    if (seen.target != null || seenReady) AddLog($"Target: {target}");
+                    seen.target = target;
+                }
+                var notable = activity is "Autofocus" or "Meridian flip" or "Slewing and centering" or "Cooling camera" or "Warming camera" or "Moving mount" or "Starting guiding";
+                var step = notable ? activity : null;
+                if (step != null && step != seen.step) AddLog(step == "Autofocus" ? "Autofocus started" : step);
+                seen.step = step;
+            }
+        }
+
+        private string GuideRms() {
+            try {
+                var r = guider?.GetInfo()?.RMSError;
+                if (r == null || double.IsNaN(r.Total.Arcseconds) || r.Total.Arcseconds <= 0) return "";
+                return $" · RMS {r.Total.Arcseconds.ToString("0.00", CultureInfo.InvariantCulture)}″";
+            } catch { return ""; }
         }
 
         // ---------- helpers ----------
