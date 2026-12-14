@@ -1,16 +1,5 @@
 # Changelog
 
-## 1.2.1.0 (2026-12-13)
-
-- Recent activity in N.I.N.A. Live Monitoring is now a fuller session timeline (the last 30 events), adding to frames saved and sequence start and finish:
-  - guiding started and stopped (with the guiding RMS when it stops);
-  - each new target, and when the sequence starts autofocus, slewing and centering, a meridian flip, cooling or warming the camera, or parking or homing the mount;
-  - the filter changing, the focuser's new position once it settles (one line per autofocus run, not one per step), and the camera reaching its cooling temperature;
-  - the mount parking, unparking, reaching home, turning tracking on or off, and changing pier side after a meridian flip;
-  - the safety monitor turning safe or unsafe, and any device connecting or disconnecting;
-  - every command sent from PlanAstro ("From PlanAstro: …").
-- Changes are noticed every 3 s, independently of how often reports go to PlanAstro, so short steps aren't missed. Nothing new leaves the PC beyond these one-line entries.
-
 ## 1.2.0.0 (2026-12-10)
 
 - Remote control from N.I.N.A. Live Monitoring in PlanAstro, **on by default**: start, pause, resume or stop the sequence, start or stop guiding, cool the camera to a temperature or warm it up (the cooler turns off after warming), or stop cooling or warming part-way (Stop ends the ramp and turns the cooler off), move the filter wheel, move the focuser (by steps or to a position), home, park or unpark the mount, and turn tracking on or off. To turn it off, untick "Allow control from PlanAstro" in N.I.N.A. → Plugins → Installed → PlanAstro; N.I.N.A. Live Monitoring then stays view-only.
@@ -23,6 +12,7 @@
 - Every command shows in N.I.N.A. as a notification ("PlanAstro (from your phone): …") and in the log, and its result (done, waiting, failed and why) is shown in PlanAstro.
 - More in N.I.N.A. Live Monitoring: the guiding graph (last 100 steps while the panel is open), the filter wheel's filter list, mount azimuth for the telescope model, cooler and focuser state, and the plugin version (Connect NINA now shows the version each PC runs).
 - Reports every 2 s for two minutes after a command, so results and Stop arrive quickly; otherwise unchanged (every 5 s while watched, once a minute otherwise).
+- Recent activity in N.I.N.A. Live Monitoring is a fuller session timeline (the last 30 events): frames saved and the sequence starting and finishing, plus guiding started and stopped (with the guiding RMS), each new target, autofocus, slewing and centering, meridian flips, cooling or warming the camera, parking or homing, the filter changing, the focuser's new position once it settles (one line per autofocus run), the camera reaching its temperature, the mount parking, unparking, reaching home, turning tracking on or off and changing pier side, the safety monitor turning safe or unsafe, devices connecting or disconnecting, and every command sent from PlanAstro. Changes are noticed every 3 s, whatever the report pace.
 
 ## 1.1.0.0 (2026-12-08)
 
