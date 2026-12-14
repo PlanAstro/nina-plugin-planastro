@@ -429,8 +429,12 @@ namespace PlanAstro.NINA {
         private void Ack(string id, string state, string message) =>
             acks.Enqueue(new Dictionary<string, object> { ["id"] = id, ["state"] = state, ["message"] = message == null ? null : Short(message) });
 
+        /// <summary>Set by the reporter: each command also goes into the activity timeline.</summary>
+        internal static Action<string> Activity;
+
         private static void Notify(string what) {
             Log.Info("PlanAstro control: " + what);
+            try { Activity?.Invoke(char.ToUpperInvariant(what[0]) + what.Substring(1)); } catch { }
             try { global::NINA.Core.Utility.Notification.Notification.ShowInformation("PlanAstro (from your phone): " + what); } catch { }
         }
 

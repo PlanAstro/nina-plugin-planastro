@@ -75,6 +75,7 @@ namespace PlanAstro.NINA {
             controls.ResetSequence = live.ResetSequence;
             _ = Task.Run(() => controls.Loop(stop.Token));
             _ = Task.Run(() => live.Loop(() => IsPaired, stop.Token));
+            _ = Task.Run(() => live.Watch(stop.Token));
         }
 
         public override Task Teardown() {
