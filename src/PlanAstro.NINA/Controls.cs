@@ -295,7 +295,8 @@ namespace PlanAstro.NINA {
                                 await Equipment.DisconnectAll();
                                 return true;
                             },
-                            "Camera warmed up; all equipment disconnected", "Warm-up didn't finish, so equipment was left connected");
+                            "Camera warmed up; all equipment disconnected", "Warm-up didn't finish, so equipment was left connected",
+                            ifStopped: "Equipment was left connected.");
                         throw new AckedLaterException();
                     }
                     Notify("disconnecting all equipment");
@@ -387,7 +388,8 @@ namespace PlanAstro.NINA {
             }
         }
 
-        private void StartTemperatureChange(string id, string cmd, string waiting, Func<CancellationToken, Task<bool>> run, string doneMsg, string notDoneMsg) {
+        /// <param name="ifStopped">Set when a stop leaves the command's goal undone (warm, then disconnect): reported as failed with this note.</param>
+        private void StartTemperatureChange(string id, string cmd, string waiting, Func<CancellationToken, Task<bool>> run, string doneMsg, string notDoneMsg, string ifStopped = null) {
             CancelTemperatureChange("Replaced by a newer temperature command");
             // Linked to the plugin's shutdown, so unloading the plugin also ends a ramp in progress.
             var op = new TempOp { Id = id, Cmd = cmd, Cts = CancellationTokenSource.CreateLinkedTokenSource(shutdown) };
@@ -400,7 +402,8 @@ namespace PlanAstro.NINA {
                     Log.Info($"PlanAstro control {cmd}: {(ok ? doneMsg : notDoneMsg)}");
                 } catch (OperationCanceledException) {
                     var why = op.StoppedAs ?? (shutdown.IsCancellationRequested ? "Stopped: N.I.N.A. closed the plugin" : "Stopped");
-                    Ack(id, "done", why);
+                    if (ifStopped != null) Ack(id, "failed", why + " " + ifStopped);
+                    else Ack(id, "done", why);
                     if (op.StopId != null) Ack(op.StopId, "done", why);
                 } catch (RefusedException ex) {
                     Ack(id, "failed", ex.Message);
