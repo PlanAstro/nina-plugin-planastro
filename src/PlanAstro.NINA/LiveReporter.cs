@@ -347,17 +347,10 @@ namespace PlanAstro.NINA {
             try { return root != null && string.Equals(root.Status.ToString(), "RUNNING", StringComparison.OrdinalIgnoreCase); } catch { return false; }
         }
 
-        // The sequence roots, reached through public API only: a running instruction or a target from
-        // ISequenceMediator, then up through each item's Parent to the top.
+        // The sequence roots, reached through public API only: a target from ISequenceMediator, then up
+        // through each item's Parent to the top.
         private ISequenceContainer AdvancedRoot() {
             if (sequence == null) return null;
-            try {
-                if (sequence.IsAdvancedSequenceRunning()) {
-                    var item = sequence.GetAdvancedSequencerCurrentRunningItems()?.FirstOrDefault();
-                    var fromRunning = RootOf(item?.Parent ?? item as ISequenceContainer);
-                    if (fromRunning != null) return fromRunning;
-                }
-            } catch { }
             try { return RootOf(sequence.GetAllTargetsInAdvancedSequence()?.FirstOrDefault()); } catch { return null; }
         }
         private ISequenceContainer SimpleRoot() {
