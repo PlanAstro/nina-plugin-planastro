@@ -16,23 +16,26 @@ namespace PlanAstro.NINA {
     }
 
     /// <summary>
-    /// Plugin settings, kept in %LOCALAPPDATA%\NINA\PlanAstro\settings.json.
-    /// The device token is encrypted with Windows DPAPI for the current Windows user and never stored in plain text.
+    /// The PC's pairing with PlanAstro and the target inbox, kept in %LOCALAPPDATA%\NINA\PlanAstro\settings.json.
+    /// The device token is encrypted with Windows DPAPI for the current Windows user and never stored in plain text
+    /// (so it is kept out of N.I.N.A. profiles, which are plain files that people copy and share).
+    /// Everything that changes what the plugin does (control, live status, framing choices, polling) is stored
+    /// per N.I.N.A. profile instead: see ProfileOptions. The fields below marked "1.1" are only read once, as the
+    /// starting value for a profile that has no value of its own yet.
     /// </summary>
     public class PluginSettings {
         public string BaseUrl { get; set; } = "https://planastro.com";
         public string DeviceName { get; set; } = Environment.MachineName;
         public string Account { get; set; }
         public string EncryptedToken { get; set; }
+        /// <summary>1.1: starting value for profiles.</summary>
         public int PollSeconds { get; set; } = 60;
+        /// <summary>1.1: starting value for profiles.</summary>
         public ArrivalAction OnArrival { get; set; } = ArrivalAction.OpenInFraming;
+        /// <summary>1.1: starting value for profiles.</summary>
         public bool UsePlanAstroRig { get; set; } = true;
-        /// <summary>N.I.N.A. Live: report the running session to PlanAstro (status and a small picture of the latest frame).</summary>
+        /// <summary>1.1: starting value for profiles.</summary>
         public bool ShareLiveStatus { get; set; } = true;
-        /// <summary>N.I.N.A. Live Monitoring controls: let the paired PlanAstro account control equipment from its phone. On by default; the owner can turn it off here.</summary>
-        public bool AllowControl { get; set; } = true;
-        /// <summary>1 once the on-by-default setting has been applied (an early test build of 1.2 saved it as off).</summary>
-        public int ControlDefaultVersion { get; set; }
         public List<SentTarget> Inbox { get; set; } = new();
     }
 
@@ -50,14 +53,7 @@ namespace PlanAstro.NINA {
         public static PluginSettings Load() {
             try {
                 if (File.Exists(FilePath)) {
-                    var s = JsonSerializer.Deserialize<PluginSettings>(File.ReadAllText(FilePath), Json) ?? new PluginSettings();
-                    if (s.ControlDefaultVersion < 1) {
-                        // An early test build of 1.2 saved control as off; 1.2 makes it on by default.
-                        s.AllowControl = true;
-                        s.ControlDefaultVersion = 1;
-                        Save(s);
-                    }
-                    return s;
+                    return JsonSerializer.Deserialize<PluginSettings>(File.ReadAllText(FilePath), Json) ?? new PluginSettings();
                 }
             } catch (Exception ex) {
                 Log.Error("Could not read PlanAstro settings; starting fresh", ex);

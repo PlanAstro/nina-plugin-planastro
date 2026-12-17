@@ -33,6 +33,7 @@ namespace PlanAstro.NINA {
         private readonly IFramingAssistantVM framing;
         private readonly IApplicationMediator application;
         private readonly PluginSettings settings;
+        private readonly ProfileOptions options;
         private readonly PlanAstroClient client;
         private readonly LiveReporter live;
         private readonly Controls controls;
@@ -49,6 +50,8 @@ namespace PlanAstro.NINA {
             this.application = application;
 
             settings = SettingsStore.Load();
+            options = new ProfileOptions(profileService, settings);
+            profileService.ProfileChanged += OnProfileChanged;
             token = SettingsStore.Unprotect(settings.EncryptedToken);
             client = new PlanAstroClient(() => settings.BaseUrl, () => token, Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0.0");
 
@@ -64,9 +67,9 @@ namespace PlanAstro.NINA {
             _ = Task.Run(() => PollLoop(stop.Token));
 
             var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0.0";
-            live = new LiveReporter(client, () => settings.ShareLiveStatus, camera, guider, telescope, filterWheel, focuser, safety, imageSave, sequence,
-                profileService, () => settings.ShareLiveStatus && settings.AllowControl, version);
-            controls = new Controls(() => settings.ShareLiveStatus && settings.AllowControl, live.SequenceRunning, live.CameraExposing, live.CancelSequence,
+            live = new LiveReporter(client, () => options.ShareLiveStatus, camera, guider, telescope, filterWheel, focuser, safety, imageSave, sequence,
+                profileService, () => options.ShareLiveStatus && options.AllowControl, version);
+            controls = new Controls(() => options.ShareLiveStatus && options.AllowControl, live.SequenceRunning, live.CameraExposing, live.CancelSequence,
                 camera, guider, telescope, filterWheel, focuser, sequence, profileService);
             live.Controls = controls;
             var equipment = new Equipment(profileService, camera, filterWheel, focuser, rotator, telescope, guider, switchHub, flatDevice, weather, dome, safety);
@@ -80,8 +83,18 @@ namespace PlanAstro.NINA {
 
         public override Task Teardown() {
             stop.Cancel();
+            try { profileService.ProfileChanged -= OnProfileChanged; } catch { }
             live?.Detach();
             return base.Teardown();
+        }
+
+        /// <summary>Another N.I.N.A. profile is active: show its PlanAstro options.</summary>
+        private void OnProfileChanged(object sender, EventArgs e) {
+            Raise(nameof(PollSeconds));
+            Raise(nameof(UsePlanAstroRig));
+            Raise(nameof(ShareLiveStatus));
+            Raise(nameof(AllowControl));
+            Raise(nameof(OpenNewArrivals));
         }
 
         // ---------- bound properties ----------
@@ -104,32 +117,37 @@ namespace PlanAstro.NINA {
             set { settings.BaseUrl = string.IsNullOrWhiteSpace(value) ? "https://planastro.com" : value.Trim(); SettingsStore.Save(settings); Raise(); }
         }
 
+        // The settings below belong to the active N.I.N.A. profile (see ProfileOptions).
+
         public int PollSeconds {
-            get => settings.PollSeconds;
-            set { settings.PollSeconds = Math.Clamp(value, 30, 600); SettingsStore.Save(settings); Raise(); }
+            get => Math.Clamp(options.PollSeconds, 30, 600);
+            set { options.PollSeconds = Math.Clamp(value, 30, 600); Raise(); }
         }
 
         /// <summary>On: frame with the rig the target was planned with in PlanAstro. Off: use NINA's own telescope and camera.</summary>
         public bool UsePlanAstroRig {
-            get => settings.UsePlanAstroRig;
-            set { settings.UsePlanAstroRig = value; SettingsStore.Save(settings); Raise(); }
+            get => options.UsePlanAstroRig;
+            set { options.UsePlanAstroRig = value; Raise(); }
         }
 
         /// <summary>N.I.N.A. Live: show this session in PlanAstro.</summary>
         public bool ShareLiveStatus {
-            get => settings.ShareLiveStatus;
-            set { settings.ShareLiveStatus = value; SettingsStore.Save(settings); Raise(); }
+            get => options.ShareLiveStatus;
+            set { options.ShareLiveStatus = value; Raise(); }
         }
 
-        /// <summary>N.I.N.A. Live Monitoring controls: allow the paired PlanAstro account to control equipment.</summary>
+        /// <summary>
+        /// N.I.N.A. Live Monitoring controls: allow the paired PlanAstro account to control equipment.
+        /// Off by default, per profile; only the owner can turn it on, here on the PC.
+        /// </summary>
         public bool AllowControl {
-            get => settings.AllowControl;
-            set { settings.AllowControl = value; SettingsStore.Save(settings); Raise(); }
+            get => options.AllowControl;
+            set { options.AllowControl = value; Raise(); }
         }
 
         public bool OpenNewArrivals {
-            get => settings.OnArrival == ArrivalAction.OpenInFraming;
-            set { settings.OnArrival = value ? ArrivalAction.OpenInFraming : ArrivalAction.InboxOnly; SettingsStore.Save(settings); Raise(); }
+            get => options.OpenNewArrivals;
+            set { options.OpenNewArrivals = value; Raise(); }
         }
 
         private string status;
@@ -191,7 +209,7 @@ namespace PlanAstro.NINA {
             try { await Task.Delay(TimeSpan.FromSeconds(5), ct); } catch (OperationCanceledException) { return; }
             while (!ct.IsCancellationRequested) {
                 if (IsPaired && !Busy) await CheckQueue();
-                try { await Task.Delay(TimeSpan.FromSeconds(Math.Max(30, settings.PollSeconds)), ct); } catch (OperationCanceledException) { return; }
+                try { await Task.Delay(TimeSpan.FromSeconds(PollSeconds), ct); } catch (OperationCanceledException) { return; }
             }
         }
 
@@ -211,7 +229,7 @@ namespace PlanAstro.NINA {
                         SaveInbox();
                         Notification.ShowInformation($"PlanAstro: {target.Name} arrived");
                     }
-                    if (isNew && settings.OnArrival == ArrivalAction.OpenInFraming) await OpenInFraming(target);
+                    if (isNew && options.OpenNewArrivals) await OpenInFraming(target);
                 }
                 Status = $"Connected to {settings.Account} · checked {DateTime.Now:h:mm tt}";
             } catch (NotPairedException ex) {
@@ -222,7 +240,7 @@ namespace PlanAstro.NINA {
                 await OnUi(RaisePairing);
             } catch (OperationCanceledException) {
             } catch (Exception ex) {
-                Status = $"Couldn't reach PlanAstro: {ex.Message} Retrying in {settings.PollSeconds} s.";
+                Status = $"Couldn't reach PlanAstro: {ex.Message} Retrying in {PollSeconds} s.";
                 Log.Error("Queue check failed", ex);
             }
         }
@@ -249,7 +267,7 @@ namespace PlanAstro.NINA {
                     // rig only fills in when NINA has no focal length at all (otherwise NINA can't load the sky image).
                     var rig = target.Rig;
                     var focal = GetDouble(framing, "FocalLength");
-                    var usePlanAstroRig = settings.UsePlanAstroRig || double.IsNaN(focal) || focal <= 0;
+                    var usePlanAstroRig = options.UsePlanAstroRig || double.IsNaN(focal) || focal <= 0;
                     if (rig != null && rig.FocalLengthMm > 0 && usePlanAstroRig) {
                         TrySet(framing, "FocalLength", rig.FocalLengthMm);
                         if (rig.PixelSizeUm > 0) TrySet(framing, "CameraPixelSize", rig.PixelSizeUm);
