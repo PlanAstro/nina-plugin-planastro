@@ -2,6 +2,7 @@ using NINA.Equipment.Equipment.MyCamera;
 using NINA.Core.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.Profile.Interfaces;
+using NINA.Sequencer.Container;
 using NINA.Sequencer.Interfaces.Mediator;
 using NINA.WPF.Base.Interfaces.Mediator;
 using System;
@@ -90,23 +91,44 @@ namespace PlanAstro.NINA {
             try {
                 if (guider != null) {
                     guider.GuideEvent += OnGuideStep;
-                    guider.GuidingStarted += (_, _) => { guiding = true; AddLog("Guiding started"); return Task.CompletedTask; };
-                    guider.GuidingStopped += (_, _) => { guiding = false; AddLog("Guiding stopped" + GuideRms()); return Task.CompletedTask; };
+                    guider.GuidingStarted += OnGuidingStarted;
+                    guider.GuidingStopped += OnGuidingStopped;
                 }
             } catch (Exception ex) { Log.Error("Live: could not watch guiding", ex); }
             try {
                 if (sequence != null) {
-                    sequence.SequenceStarting += (_, _) => { AddLog("Sequence started"); return Task.CompletedTask; };
-                    sequence.SequenceFinished += (_, _) => { AddLog("Sequence finished"); return Task.CompletedTask; };
+                    sequence.SequenceStarting += OnSequenceStarting;
+                    sequence.SequenceFinished += OnSequenceFinished;
                 }
             } catch (Exception ex) { Log.Error("Live: could not watch the sequence", ex); }
-            global::PlanAstro.NINA.Controls.Activity = what => AddLog("From PlanAstro: " + what);
+            activity = what => AddLog("From PlanAstro: " + what);
+            global::PlanAstro.NINA.Controls.Activity = activity;
         }
 
+        private Action<string> activity;
+        private Task OnGuidingStarted(object sender, EventArgs e) { guiding = true; AddLog("Guiding started"); return Task.CompletedTask; }
+        private Task OnGuidingStopped(object sender, EventArgs e) { guiding = false; AddLog("Guiding stopped" + GuideRms()); return Task.CompletedTask; }
+        private Task OnSequenceStarting(object sender, EventArgs e) { AddLog("Sequence started"); return Task.CompletedTask; }
+        private Task OnSequenceFinished(object sender, EventArgs e) { AddLog("Sequence finished"); return Task.CompletedTask; }
+
+        /// <summary>Removes every handler this reporter added to N.I.N.A., so nothing calls into an unloaded plugin.</summary>
         public void Detach() {
             try { if (imageSave != null) imageSave.ImageSaved -= OnImageSaved; } catch { }
             try { camera?.RemoveConsumer(camWatch); } catch { }
-            try { if (guider != null) guider.GuideEvent -= OnGuideStep; } catch { }
+            try {
+                if (guider != null) {
+                    guider.GuideEvent -= OnGuideStep;
+                    guider.GuidingStarted -= OnGuidingStarted;
+                    guider.GuidingStopped -= OnGuidingStopped;
+                }
+            } catch { }
+            try {
+                if (sequence != null) {
+                    sequence.SequenceStarting -= OnSequenceStarting;
+                    sequence.SequenceFinished -= OnSequenceFinished;
+                }
+            } catch { }
+            if (global::PlanAstro.NINA.Controls.Activity == activity) global::PlanAstro.NINA.Controls.Activity = null;
         }
 
         private void OnGuideStep(object sender, IGuideStep step) {
@@ -129,37 +151,33 @@ namespace PlanAstro.NINA {
         internal bool CameraExposing() => camWatch.Read().exposing;
         /// <summary>
         /// Resets the Advanced sequence so the next Start runs it from the beginning: what N.I.N.A.'s Reset
-        /// button does after "Do you want to reset the complete sequence run?" is answered Yes (the root
-        /// container's ResetAll). Returns null when done, or why it couldn't.
+        /// button does after "Do you want to reset the complete sequence run?" is answered Yes. Uses only
+        /// public API: the root is found from the sequence's targets (ISequenceMediator) through each item's
+        /// Parent, and reset with ISequenceContainer.ResetAll(). Returns null when done, or why it couldn't.
         /// </summary>
         internal string ResetSequence() {
             try {
                 if (IsRunning()) return "A sequence is running. Stop it before resetting.";
-                var root = Get(Get(AdvancedVM(), "Sequencer"), "MainContainer");
-                var reset = root?.GetType().GetMethod("ResetAll", Type.EmptyTypes);
-                if (reset == null) return "There's no Advanced sequence loaded in N.I.N.A.";
+                var root = AdvancedRoot();
+                if (root == null) return "There's no Advanced sequence with a target loaded in N.I.N.A.";
                 var app = System.Windows.Application.Current;
-                if (app?.Dispatcher != null) app.Dispatcher.Invoke(() => reset.Invoke(root, null)); else reset.Invoke(root, null);
+                if (app?.Dispatcher != null) app.Dispatcher.Invoke(root.ResetAll); else root.ResetAll();
                 return null;
             } catch (Exception ex) {
                 Log.Error("Live: reset sequence", ex);
-                return "N.I.N.A. couldn't reset the sequence: " + (ex.InnerException?.Message ?? ex.Message);
+                return "N.I.N.A. couldn't reset the sequence: " + ex.Message;
             }
         }
 
-        internal void CancelSequence() {
-            try { if (sequence != null && sequence.IsAdvancedSequenceRunning()) sequence.CancelAdvancedSequence(); } catch (Exception ex) { Log.Error("Live: cancel advanced sequence", ex); }
+        /// <summary>
+        /// Stops the running Advanced sequence through ISequenceMediator. Returns false when only a Simple
+        /// sequence is running: N.I.N.A. has no public call to stop that one, so it is stopped at the PC.
+        /// </summary>
+        internal bool CancelSequence() {
             try {
-                var vm = SimpleVM();
-                if (Get(vm, "IsRunning") is bool b && b) {
-                    foreach (var name in new[] { "CancelSequenceCommand", "CancelCommand" }) {
-                        if (Get(vm, name) is System.Windows.Input.ICommand cmd) {
-                            System.Windows.Application.Current?.Dispatcher?.Invoke(() => { if (cmd.CanExecute(null)) cmd.Execute(null); });
-                            break;
-                        }
-                    }
-                }
-            } catch (Exception ex) { Log.Error("Live: cancel simple sequence", ex); }
+                if (sequence != null && sequence.IsAdvancedSequenceRunning()) { sequence.CancelAdvancedSequence(); return true; }
+            } catch (Exception ex) { Log.Error("Live: cancel advanced sequence", ex); }
+            return !SimpleRunning();
         }
 
         /// <summary>Runs until cancelled. Waits for the next report time PlanAstro asks for.</summary>
@@ -321,24 +339,46 @@ namespace PlanAstro.NINA {
 
         private bool IsRunning() {
             try { if (sequence != null && sequence.IsAdvancedSequenceRunning()) return true; } catch { }
-            try { return Get(SimpleVM(), "IsRunning") is bool b && b; } catch { return false; }
+            return SimpleRunning();
         }
 
-        private object Navigation() {
-            if (sequence == null) return null;
-            var f = sequence.GetType().GetField("sequenceNavigation", BindingFlags.NonPublic | BindingFlags.Instance);
-            return f?.GetValue(sequence);
+        private bool SimpleRunning() => IsRunningStatus(SimpleRoot());
+        private static bool IsRunningStatus(ISequenceContainer root) {
+            try { return root != null && string.Equals(root.Status.ToString(), "RUNNING", StringComparison.OrdinalIgnoreCase); } catch { return false; }
         }
-        private object SimpleVM() => Get(Navigation(), "SimpleSequenceVM");
-        private object AdvancedVM() => Get(Navigation(), "Sequence2VM");
+
+        // The sequence roots, reached through public API only: a running instruction or a target from
+        // ISequenceMediator, then up through each item's Parent to the top.
+        private ISequenceContainer AdvancedRoot() {
+            if (sequence == null) return null;
+            try {
+                if (sequence.IsAdvancedSequenceRunning()) {
+                    var item = sequence.GetAdvancedSequencerCurrentRunningItems()?.FirstOrDefault();
+                    var fromRunning = RootOf(item?.Parent ?? item as ISequenceContainer);
+                    if (fromRunning != null) return fromRunning;
+                }
+            } catch { }
+            try { return RootOf(sequence.GetAllTargetsInAdvancedSequence()?.FirstOrDefault()); } catch { return null; }
+        }
+        private ISequenceContainer SimpleRoot() {
+            if (sequence == null) return null;
+            try { return RootOf(sequence.GetAllTargetsInSimpleSequence()?.FirstOrDefault()); } catch { return null; }
+        }
+        private static ISequenceContainer RootOf(ISequenceContainer node) {
+            for (var guard = 0; node != null && guard < 64; guard++) {
+                if (node.Parent == null) return node;
+                node = node.Parent;
+            }
+            return null;
+        }
 
         /// <summary>The sequence N.I.N.A. is running (Simple or Advanced), or the loaded Advanced sequence when idle.</summary>
         private (object root, string mode, string name) ActiveSequence(bool running) {
             try {
-                var simpleRunning = Get(SimpleVM(), "IsRunning") is bool b && b;
                 var advRunning = sequence != null && sequence.IsAdvancedSequenceRunning();
-                object vm = simpleRunning && !advRunning ? SimpleVM() : AdvancedVM();
-                var root = Get(Get(vm, "Sequencer"), "MainContainer");
+                var simpleRoot = advRunning ? null : SimpleRoot();
+                var simpleRunning = IsRunningStatus(simpleRoot);
+                object root = simpleRunning ? simpleRoot : AdvancedRoot();
                 if (root == null) return (null, null, null);
                 if (!running && !HasItems(root)) return (null, null, null);
                 var title = Get(root, "SequenceTitle") as string;
