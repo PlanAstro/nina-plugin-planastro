@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.2.0.0 (2026-12-10)
+## 1.2.0.1 (2026-12-17)
+
+- Replaces 1.2.0.0, which was never listed in N.I.N.A. Changed after the N.I.N.A. plugin review: remote control is off by default and is turned on per N.I.N.A. profile; settings are stored per profile; only N.I.N.A.'s public plugin interfaces are used; Disconnect all with warming disconnects only after a successful warm-up and with no sequence running; cooling and warming end cleanly when the plugin unloads, and all of N.I.N.A.'s events are released. The full 1.2 list follows.
 
 - Remote control from N.I.N.A. Live Monitoring in PlanAstro, **off by default**: start, pause, resume or stop the sequence, start or stop guiding, cool the camera to a temperature or warm it up (the cooler turns off after warming), or stop cooling or warming part-way (Stop ends the ramp and N.I.N.A. holds the current temperature), move the filter wheel, move the focuser (by steps or to a position), home, park or unpark the mount, and turn tracking on or off. To turn it on, tick "Allow control from PlanAstro" in N.I.N.A. → Plugins → Installed → PlanAstro. Until then, N.I.N.A. Live Monitoring stays view-only. Updating from 1.1 doesn't turn it on.
 - Settings are per N.I.N.A. profile: control, live status, framing choices and the polling interval are stored in the active profile, so each profile opts in to control on its own and switching profiles switches them. The pairing with PlanAstro stays on this PC (encrypted for your Windows user) and is not written into profiles, which are often copied and shared.
